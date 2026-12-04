@@ -73,6 +73,28 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 
 Transaction drafts include `kind` (`buy`, `sell`, `exchange`), `cardmarketProductId`, `language`, `date`, and `quantity`. Optional fields include unit price, fees, shipping, discounts, payment fees, other costs, exchange details, and allocation method (`fifo` or `manual`). Amounts are in cents. The server validates tool inputs; Lunidex applies its own permission checks, business rules, and rate limits.
 
+For new exchanges, use `exchangeGives` to record every outgoing product in the same transaction. Each leg carries its own product ID, language, quantity, and optional manual lot selections. The older `exchangeGive` object remains accepted for single-product exchanges, including transaction-level `selections` for legacy manual allocation. Do not mix transaction-level selections with `exchangeGives`.
+
+```json
+{
+  "expectedRevision": 12,
+  "idempotencyKey": "trade-2026-12-04-001",
+  "kind": "exchange",
+  "cardmarketProductId": 102,
+  "language": "fr",
+  "date": "2026-12-04",
+  "quantity": 1,
+  "exchangeGives": [
+    { "cardmarketProductId": 201, "language": "fr", "quantity": 1 },
+    { "cardmarketProductId": 202, "language": "fr", "quantity": 2 },
+    { "cardmarketProductId": 203, "language": "fr", "quantity": 1 }
+  ],
+  "allocationMethod": "fifo"
+}
+```
+
+In manual mode, add `selections: [{ "lotId": "…", "quantity": 1 }]` to each `exchangeGives` entry. Reads return all outgoing legs with their allocated lot IDs and costs. One idempotency key and expected revision cover the complete exchange.
+
 `set_card_quantity` sets an absolute quantity; `0` removes that holding. Reuse the same idempotency key when retrying the same transaction creation. Update and void calls use revisions so the API can reject stale changes. The server does not expose a delete operation, and it does not automatically retry writes.
 
 ## OpenAPI resource

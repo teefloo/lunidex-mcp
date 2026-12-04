@@ -8,6 +8,18 @@ const productIdSchema = z.number().int().safe().min(1);
 const cardIdSchema = z.string().min(1);
 const transactionIdSchema = z.uuid();
 const safeNonNegativeIntegerSchema = z.number().int().safe().min(0);
+const sealedLotSelectionSchema = z.object({
+  lotId: z.string().min(1).max(128),
+  quantity: z.number().int().safe().min(1),
+}).strict();
+const sealedExchangeGiveSchema = z
+  .object({
+    cardmarketProductId: productIdSchema,
+    language: z.enum(['unknown', 'en', 'fr', 'es', 'de', 'it', 'ja']),
+    quantity: z.number().int().safe().min(1),
+    selections: z.array(sealedLotSelectionSchema).max(1_000).optional(),
+  })
+  .strict();
 const sealedTransactionDraftSchema = z
   .object({
     kind: z.enum(['buy', 'sell', 'exchange']),
@@ -21,17 +33,21 @@ const sealedTransactionDraftSchema = z
     discountCents: safeNonNegativeIntegerSchema.optional(),
     paymentFeesCents: safeNonNegativeIntegerSchema.optional(),
     otherCostsCents: safeNonNegativeIntegerSchema.optional(),
-    exchangeGive: z
-      .object({
-        cardmarketProductId: productIdSchema,
-        language: z.string().min(1),
-        quantity: z.number().int().safe().min(1),
-      })
-      .strict()
-      .optional(),
+    selections: z.array(sealedLotSelectionSchema).max(1_000).optional(),
+    exchangeGive: sealedExchangeGiveSchema.optional(),
+    exchangeGives: z.array(sealedExchangeGiveSchema).min(1).max(100).optional(),
     allocationMethod: z.enum(['fifo', 'manual']).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((draft, context) => {
+    if (draft.exchangeGives && draft.selections?.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['selections'],
+        message: 'For exchangeGives, add manual lot selections to each give leg.',
+      });
+    }
+  });
 const catalogueQuerySchema = z
   .string()
   .describe('Optional catalogue search text, limited to 150 Unicode code points.')

@@ -278,6 +278,129 @@ test('maps write tools to the verified Lunidex routes and optimistic revision fi
   }
 });
 
+test('accepts and forwards a multi-product exchange with manual lot selections', async () => {
+  let requestBody: unknown;
+  const api = new LunidexApiClient(
+    {
+      LUNIDEX_API_KEY: 'multi-exchange-test-key',
+      LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43122/api/v1',
+    },
+    async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ data: { saved: true } }), { status: 201 });
+    },
+  );
+  const session = await connectInMemory(api);
+  const exchangeGives = [
+    {
+      cardmarketProductId: 895551,
+      language: 'fr',
+      quantity: 1,
+      selections: [{ lotId: 'fixture-etb-lot', quantity: 1 }],
+    },
+    {
+      cardmarketProductId: 895560,
+      language: 'fr',
+      quantity: 2,
+      selections: [{ lotId: 'fixture-binder-lot', quantity: 2 }],
+    },
+  ];
+  try {
+    const result = await session.client.callTool({
+      name: 'create_sealed_transaction',
+      arguments: {
+        idempotencyKey: 'fixture-multi-exchange-01',
+        expectedRevision: 7,
+        kind: 'exchange',
+        cardmarketProductId: 818574,
+        language: 'fr',
+        date: '2026-12-04',
+        quantity: 1,
+        exchangeGives,
+        allocationMethod: 'manual',
+      },
+    });
+
+    assert.equal(result.isError ?? false, false);
+    assert.deepEqual(requestBody, {
+      expectedRevision: 7,
+      kind: 'exchange',
+      cardmarketProductId: 818574,
+      language: 'fr',
+      date: '2026-12-04',
+      quantity: 1,
+      exchangeGives,
+      allocationMethod: 'manual',
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test('preserves legacy single-product exchanges and rejects ambiguous selection payloads', async () => {
+  const requests: unknown[] = [];
+  const api = new LunidexApiClient(
+    {
+      LUNIDEX_API_KEY: 'legacy-exchange-test-key',
+      LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43122/api/v1',
+    },
+    async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ data: { saved: true } }), { status: 201 });
+    },
+  );
+  const session = await connectInMemory(api);
+  try {
+    const legacy = await session.client.callTool({
+      name: 'create_sealed_transaction',
+      arguments: {
+        idempotencyKey: 'fixture-legacy-exchange-01',
+        expectedRevision: 7,
+        kind: 'exchange',
+        cardmarketProductId: 300,
+        language: 'fr',
+        date: '2026-12-04',
+        quantity: 1,
+        exchangeGive: { cardmarketProductId: 100, language: 'fr', quantity: 1 },
+        selections: [{ lotId: 'fixture-legacy-lot', quantity: 1 }],
+        allocationMethod: 'manual',
+      },
+    });
+    assert.equal(legacy.isError ?? false, false);
+
+    const ambiguous = await session.client.callTool({
+      name: 'create_sealed_transaction',
+      arguments: {
+        idempotencyKey: 'fixture-ambiguous-exchange-01',
+        expectedRevision: 7,
+        kind: 'exchange',
+        cardmarketProductId: 300,
+        language: 'fr',
+        date: '2026-12-04',
+        quantity: 1,
+        exchangeGives: [{ cardmarketProductId: 100, language: 'fr', quantity: 1, selections: [] }],
+        selections: [{ lotId: 'fixture-legacy-lot', quantity: 1 }],
+        allocationMethod: 'manual',
+      },
+    });
+
+    assert.equal(ambiguous.isError, true);
+    assert.deepEqual(requests, [{
+      expectedRevision: 7,
+      kind: 'exchange',
+      cardmarketProductId: 300,
+      language: 'fr',
+      date: '2026-12-04',
+      quantity: 1,
+      exchangeGive: { cardmarketProductId: 100, language: 'fr', quantity: 1 },
+      selections: [{ lotId: 'fixture-legacy-lot', quantity: 1 }],
+      allocationMethod: 'manual',
+    }]);
+  } finally {
+    await session.close();
+  }
+});
+
 test('surfaces Lunidex write-permission errors without retrying the mutation', async () => {
   let requests = 0;
   const api = new LunidexApiClient(
