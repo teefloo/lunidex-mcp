@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { LunidexApiClient, redactCredential, type Query, toPublicError } from './api.js';
+import { LunidexApiClient, type Query, toPublicError } from './api.js';
 
 const cursorSchema = z.string().optional();
 const languageSchema = z.string().min(1);
@@ -56,15 +56,18 @@ const catalogueQuerySchema = z
   })
   .optional();
 
-function jsonResult(value: unknown) {
+function jsonResult(value: unknown, api: LunidexApiClient) {
   return {
-    content: [{ type: 'text' as const, text: redactCredential(JSON.stringify(value)) }],
+    content: [{ type: 'text' as const, text: api.redact(JSON.stringify(value)) }],
   };
 }
 
-function jsonFailure(error: unknown) {
+function jsonFailure(error: unknown, api: LunidexApiClient) {
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify({ error: toPublicError(error) }) }],
+    content: [{
+      type: 'text' as const,
+      text: api.redact(JSON.stringify({ error: toPublicError(error) })),
+    }],
     isError: true,
   };
 }
@@ -76,21 +79,22 @@ function readTool(
 ) {
   return async (input: Record<string, unknown>) => {
     try {
-      return jsonResult(await api.get(path(input), query(input)));
+      return jsonResult(await api.get(path(input), query(input)), api);
     } catch (error) {
-      return jsonFailure(error);
+      return jsonFailure(error, api);
     }
   };
 }
 
 function writeTool(
+  api: LunidexApiClient,
   action: (input: Record<string, unknown>) => Promise<unknown>,
 ) {
   return async (input: Record<string, unknown>) => {
     try {
-      return jsonResult(await action(input));
+      return jsonResult(await action(input), api);
     } catch (error) {
-      return jsonFailure(error);
+      return jsonFailure(error, api);
     }
   };
 }
@@ -244,7 +248,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
         })
         .strict(),
     },
-    writeTool((input) =>
+    writeTool(api, (input) =>
       api.put(`cards/${encodeURIComponent(input.cardId as string)}`, {
         language: input.language,
         variant: input.variant,
@@ -272,7 +276,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
         })
         .strict(),
     },
-    writeTool((input) => {
+    writeTool(api, (input) => {
       const { idempotencyKey, ...body } = input;
       return api.post('sealed/transactions', body, { idempotencyKey: idempotencyKey as string });
     }),
@@ -291,7 +295,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
         })
         .strict(),
     },
-    writeTool((input) => {
+    writeTool(api, (input) => {
       const { id, ...body } = input;
       return api.patch(`sealed/transactions/${encodeURIComponent(id as string)}`, body);
     }),
@@ -310,7 +314,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
         })
         .strict(),
     },
-    writeTool((input) => {
+    writeTool(api, (input) => {
       const { id, revision, expectedRevision } = input;
       return api.post(`sealed/transactions/${encodeURIComponent(id as string)}/void`, {
         revision,

@@ -1,13 +1,14 @@
-import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { registerLunidexResources } from './resources.js';
-import { registerLunidexTools } from './tools.js';
+import { createHttpServer } from './http.js';
+import { createLunidexServer } from './server.js';
 
-export function createLunidexServer(): McpServer {
-  const server = new McpServer({ name: 'lunidex', version: '0.1.0' });
-  registerLunidexTools(server);
-  registerLunidexResources(server);
-  return server;
+export { createLunidexServer };
+
+if (process.argv.includes('--http') || process.env.MCP_TRANSPORT === 'http') {
+  const server = createHttpServer();
+  server.on('error', () => {
+    process.exitCode = 1;
+  });
+} else {
+  void serveStdio(() => createLunidexServer());
 }
-
-void serveStdio(createLunidexServer);

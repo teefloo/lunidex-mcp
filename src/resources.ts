@@ -1,7 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import { fetchPublicOpenApiDocument, redactCredential } from './api.js';
+import { LunidexApiClient } from './api.js';
 
-export function registerLunidexResources(server: McpServer): void {
+export function registerLunidexResources(
+  server: McpServer,
+  api = new LunidexApiClient(),
+): void {
   server.registerResource(
     'api-openapi',
     'lunidex://api/openapi',
@@ -10,13 +13,13 @@ export function registerLunidexResources(server: McpServer): void {
       mimeType: 'application/json',
     },
     async (uri) => {
-      const document = await fetchPublicOpenApiDocument();
+      const document = await api.fetchOpenApiDocument();
       return {
         contents: [
           {
             uri: uri.href,
             mimeType: 'application/json',
-            text: redactCredential(JSON.stringify(document)),
+            text: api.redact(JSON.stringify(document)),
           },
         ],
       };

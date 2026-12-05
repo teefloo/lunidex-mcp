@@ -1,13 +1,14 @@
 # Lunidex MCP server
 
-A local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that lets MCP clients read Lunidex account data and make the account updates supported by the Lunidex API. It runs over stdio and forwards requests to `https://lunidex.app/api/v1` using an API key supplied to the server process.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that lets MCP clients read Lunidex account data and make the account updates supported by the Lunidex API. It runs over stdio by default and also supports stateless Streamable HTTP at `/mcp`. HTTP requests use the calling user's Lunidex API key from the `Authorization: Bearer <key>` header and forward it to `https://lunidex.app/api/v1`.
 
 ## Features
 
 - Read account details, card holdings, sealed product positions, and transactions.
 - Set card quantities and create, update, or void sealed product transactions.
 - Read the public Lunidex OpenAPI document through the `lunidex://api/openapi` resource.
-- Keep the API key in the server environment; it is not an MCP tool argument or logged by the server.
+- In stdio mode, keep the API key in the MCP host's server environment; in HTTP mode, each caller supplies their own key in the Authorization header.
+- Redact API keys from successful tool results, upstream error messages, and server output.
 
 ## Requirements
 
@@ -33,14 +34,64 @@ The example configuration uses `node` to run the built server. The server commun
 > [!WARNING]
 > Write tools change data in the authenticated Lunidex account. Review write arguments before calling them, and do not commit a real API key or place it in a prompt or tool argument.
 
+## Composio Custom MCP
+
+Composio requires a public HTTPS MCP endpoint. Configure the endpoint as `https://mcp.lunidex.app/mcp`; serve that final URL directly without a redirect, and never put an API key in the URL. The HTTP service requires a per-user Bearer key on every request and accepts server-to-server requests without an `Origin` header. See [Composio's Custom MCP guide](https://docs.composio.dev/docs/extending-sessions/custom-mcp) for the toolkit setup flow.
+
+Create a Custom MCP toolkit with the following authentication scheme. Composio's generic API key field is inserted into the Authorization header for each connected user:
+
+```json
+{
+  "auth_schemes": [
+    {
+      "mode": "API_KEY",
+      "headers": {
+        "Authorization": "Bearer {{generic_api_key}}"
+      }
+    }
+  ]
+}
+```
+
+In Composio, choose **Private** when the toolkit is only for your own Lunidex account; per-user private toolkits require a Pro plan. Shared toolkits (`user_id: "all"`) are available on all plans. Each Composio user must connect their own Lunidex API key in either setup. Keep one toolkit per Lunidex user/account when separate ownership and administration are needed. Do not configure a shared server-side `LUNIDEX_API_KEY` for HTTP mode.
+
+After the first account connection, Composio syncs the toolkit's tools. Reconnect or resync after changing the MCP tool surface. Use `read_write` API keys only for users who should be able to call the four write tools; the Lunidex API still checks each key's permissions.
+
+## HTTP mode and local reverse proxy
+
+Stdio remains the default. Start the optional HTTP server explicitly with `npm start -- --http` or `MCP_TRANSPORT=http npm start`. It listens on `127.0.0.1:3001` by default. Set `MCP_HTTP_HOST=0.0.0.0` only when a container needs to accept traffic through its published port. `MCP_ALLOWED_ORIGINS` adds comma-separated exact Origins; `https://mcp.lunidex.app` is always allowed, and missing Origin is accepted for server-to-server callers such as Composio. Malformed and unlisted Origin values receive `403`.
+
+The included multi-stage Dockerfile runs as the unprivileged `node` user and does not include a shared API key. `compose.yml` publishes the service only on host loopback, and [`Caddyfile.example`](Caddyfile.example) shows the matching host-level reverse proxy:
+
+Build and start the local Compose service with:
+
+```sh
+docker compose build
+docker compose up -d
+```
+
+```caddyfile
+mcp.lunidex.app {
+    reverse_proxy 127.0.0.1:3001
+}
+```
+
+This gives Caddy a local upstream at `127.0.0.1:3001`; the MCP endpoint path remains `/mcp`.
+
+HTTP POST bodies are limited to 2 MiB. HTTP tool calls also cap combined array elements and object members at 305,000, just above the largest input accepted by the existing transaction schemas. The stdio transport does not apply these HTTP-specific bounds. See [`docs/ovh-deployment.md`](docs/ovh-deployment.md) for a staged OVH/Caddy deployment and rollback procedure.
+
 ## Configuration
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `LUNIDEX_API_KEY` | For account tools | Lunidex API key. Blank or missing values produce a `MISSING_API_KEY` error before an account request is sent. |
+| `LUNIDEX_API_KEY` | Stdio account tools | Lunidex API key in the MCP host environment. Blank or missing values produce a `MISSING_API_KEY` error before an account request is sent. HTTP mode reads each user's key from the request header instead. |
 | `LUNIDEX_API_BASE_URL` | No | API base URL; defaults to `https://lunidex.app/api/v1`. Must use HTTPS, except HTTP is allowed for `localhost` and loopback mock servers. Do not include credentials, a query, or a fragment. |
+| `MCP_TRANSPORT` | No | Set to `http` to use HTTP mode; stdio remains the default. `--http` is an equivalent explicit switch. |
+| `MCP_HTTP_HOST` | HTTP only | Listener address; defaults to `127.0.0.1`. Containers can bind `0.0.0.0` while publishing the host port on loopback. |
+| `MCP_HTTP_PORT` | HTTP only | Listener port; defaults to `3001`. |
+| `MCP_ALLOWED_ORIGINS` | No | Comma-separated exact Origin allowlist additions. `https://mcp.lunidex.app` is always allowed. Missing Origin is allowed for server-to-server clients. |
 
-The server does not load `.env` files automatically. [`.env.example`](.env.example) documents the variables; configure them in the MCP host's server environment.
+The server does not load `.env` files automatically. [`.env.example`](.env.example) documents the variables; configure them in the MCP host's server environment. HTTP mode does not need a shared Lunidex API key in the service environment.
 
 ## Tools
 
@@ -104,8 +155,9 @@ The `lunidex://api/openapi` resource returns the public OpenAPI 3.1 document fro
 ## Development
 
 ```sh
-npm start         # Run the TypeScript server directly
-npm test          # Run tests, including a stdio smoke test with a local mock API
+npm start         # Run stdio mode directly
+npm start -- --http # Run HTTP mode on 127.0.0.1:3001
+npm test          # Run tests, including stdio and Streamable HTTP tests with local mocks
 npm run typecheck
 npm run lint
 npm run build
