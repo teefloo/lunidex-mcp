@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+node_modules
+dist
+coverage
+graphify-out
+test
+README.md
+Dockerfile
+compose.yml
+Caddyfile.example

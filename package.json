@@ -11,20 +11,21 @@
     "start": "node --import tsx src/index.ts",
     "dev": "tsx src/index.ts",
     "test": "tsx --test test/*.test.ts",
+    "test:docker": "tsx scripts/docker-smoke.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "build": "tsc --project tsconfig.build.json"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.0.0",
-    "zod": "^4.0.0"
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.0.0",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^22.20.4",
-    "eslint": "^10.11.0",
+    "eslint": "^10.16.0",
     "tsx": "^4.20.0",
     "typescript": "^6.0.0",
-    "typescript-eslint": "^8.0.0"
+    "typescript-eslint": "^8.74.0"
   }
 }

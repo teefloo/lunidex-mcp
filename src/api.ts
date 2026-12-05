@@ -143,6 +143,14 @@ export class LunidexApiClient {
     private readonly fetcher: FetchFunction = fetch,
   ) {}
 
+  redact(text: string): string {
+    return redactCredential(text, this.env.LUNIDEX_API_KEY?.trim() || '');
+  }
+
+  fetchOpenApiDocument(): Promise<unknown> {
+    return fetchPublicOpenApiDocument(this.env, this.fetcher);
+  }
+
   async get(path: string, query: Query = {}): Promise<unknown> {
     return this.request('GET', path, undefined, query);
   }
