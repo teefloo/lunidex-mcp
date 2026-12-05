@@ -8,7 +8,19 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 const image = `lunidex-mcp-smoke:${randomBytes(8).toString('hex')}`;
 const containerName = `lunidex-mcp-smoke-${randomBytes(6).toString('hex')}`;
 const testApiKey = `smoke-${randomBytes(24).toString('base64url')}`;
+const mockApiPort = 3999;
 const root = process.cwd();
+const mockApiScript = [
+  "const server = require('node:http').createServer((request, response) => {",
+  "  response.setHeader('content-type', 'application/json');",
+  "  if (request.method === 'GET' && request.url === '/health') { response.writeHead(200); response.end('{\"ok\":true}'); return; }",
+  "  if (request.method === 'GET' && request.url === '/api/v1/me' && request.headers.authorization === `Bearer ${process.env.SMOKE_EXPECTED_API_KEY}`) {",
+  "    response.writeHead(200); response.end('{\"data\":{\"account\":\"docker-smoke\"}}'); return;",
+  "  }",
+  "  response.writeHead(401); response.end('{\"error\":{\"code\":\"INVALID_API_KEY\",\"message\":\"Rejected synthetic key\"}}');",
+  "});",
+  `server.listen(${mockApiPort}, '127.0.0.1');`,
+].join('\n');
 
 function run(command: string, args: string[], allowFailure = false): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -22,7 +34,13 @@ function run(command: string, args: string[], allowFailure = false): Promise<str
       if (code === 0 || allowFailure) {
         resolve(stdout.trim());
       } else {
-        reject(new Error(`${command} ${args.join(' ')} failed (${code}): ${stderr.trim()}`));
+        const safeArgs = args.map((arg) =>
+          arg.startsWith('SMOKE_EXPECTED_API_KEY=')
+            ? 'SMOKE_EXPECTED_API_KEY=[redacted]'
+            : arg.replaceAll(testApiKey, '[redacted]'),
+        );
+        const safeStderr = stderr.replaceAll(testApiKey, '[redacted]');
+        reject(new Error(`${command} ${safeArgs.join(' ')} failed (${code}): ${safeStderr.trim()}`));
       }
     });
   });
@@ -47,6 +65,27 @@ async function waitForReady(url: string): Promise<void> {
   throw new Error('Dockerized MCP server did not become ready within 30 seconds.');
 }
 
+async function waitForMockApi(): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  const checkScript =
+    "fetch('http://127.0.0.1:" + mockApiPort + "/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))";
+  while (Date.now() < deadline) {
+    try {
+      await run('docker', ['exec', containerName, 'node', '--eval', checkScript]);
+      return;
+    } catch {
+      await delay(100);
+    }
+  }
+  throw new Error('The local mock Lunidex API did not become ready in the MCP container.');
+}
+
+function textContent(result: { content: Array<{ type: string; text?: string }> }): string {
+  const item = result.content.find((content) => content.type === 'text');
+  assert.ok(item?.text);
+  return item.text;
+}
+
 async function main(): Promise<void> {
   let containerStarted = false;
   let client: Client | undefined;
@@ -67,9 +106,23 @@ async function main(): Promise<void> {
       '/tmp',
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges',
+      '--env',
+      `LUNIDEX_API_BASE_URL=http://127.0.0.1:${mockApiPort}/api/v1`,
       image,
     ]);
     containerStarted = true;
+
+    await run('docker', [
+      'exec',
+      '--detach',
+      '--env',
+      `SMOKE_EXPECTED_API_KEY=${testApiKey}`,
+      containerName,
+      'node',
+      '--eval',
+      mockApiScript,
+    ]);
+    await waitForMockApi();
 
     const portOutput = await run('docker', ['port', containerName, '3001/tcp']);
     const endpoint = `http://127.0.0.1:${mappedPort(portOutput)}/mcp`;
@@ -87,6 +140,10 @@ async function main(): Promise<void> {
     const { tools } = await client.listTools();
     assert.equal(tools.length, 13, 'Docker image should expose all 13 Lunidex tools.');
 
+    const profile = await client.callTool({ name: 'get_me', arguments: {} });
+    assert.equal(profile.isError ?? false, false, 'The synthetic Bearer key should pass through to the local mock API.');
+    assert.equal(JSON.parse(textContent(profile)).data.account, 'docker-smoke');
+
     const invalid = await client.callTool({ name: 'list_cards', arguments: { limit: 101 } });
     assert.equal(invalid.isError, true, 'Invalid tool input should be rejected by schema validation.');
 
@@ -103,7 +160,7 @@ async function main(): Promise<void> {
 
     const logs = await run('docker', ['logs', containerName], true);
     assert.equal(logs.includes(testApiKey), false, 'Container logs must not include the test API key.');
-    console.log('Docker smoke passed: 401 auth gate, 13 tools, validation, and no key in logs.');
+    console.log('Docker smoke passed: 401 auth gate, mock-authenticated profile, 13 tools, validation, and no key in logs.');
   } finally {
     await client?.close().catch(() => undefined);
     if (containerStarted) {
