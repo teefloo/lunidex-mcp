@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { LunidexApiClient } from './api.js';
+import { LunidexApiClient, LunidexApiError } from './api.js';
 import { createLunidexServer } from './server.js';
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://mcp.lunidex.app'];
@@ -106,13 +106,27 @@ export async function closeAfterResponseBody(
 
 function unauthorizedResponse(): Response {
   return Response.json(
-    { error: 'unauthorized', message: 'Authorization must use Bearer <Lunidex API key>.' },
+    { error: 'unauthorized', message: 'A valid Lunidex Bearer API key is required.' },
     { status: 401, headers: { 'www-authenticate': 'Bearer realm="lunidex-mcp"' } },
   );
 }
 
 function forbiddenOriginResponse(): Response {
   return Response.json({ error: 'forbidden', message: 'Origin is not allowed.' }, { status: 403 });
+}
+
+function forbiddenCredentialResponse(): Response {
+  return Response.json(
+    { error: 'forbidden', message: 'The Lunidex API key is not authorized for this endpoint.' },
+    { status: 403 },
+  );
+}
+
+function authenticationUnavailableResponse(): Response {
+  return Response.json(
+    { error: 'authentication_unavailable', message: 'Lunidex authentication could not be verified.' },
+    { status: 503 },
+  );
 }
 
 export async function handleHttpRequest(request: Request): Promise<Response> {
@@ -129,13 +143,26 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
     ...process.env,
     LUNIDEX_API_KEY: apiKey,
   };
+  const api = new LunidexApiClient(requestEnv);
+  try {
+    await api.get('me');
+  } catch (error) {
+    if (error instanceof LunidexApiError && error.status === 401) {
+      return unauthorizedResponse();
+    }
+    if (error instanceof LunidexApiError && error.status === 403) {
+      return forbiddenCredentialResponse();
+    }
+    return authenticationUnavailableResponse();
+  }
+
   const handler = createMcpHandler(
     (context) => {
       const contextKey = readBearerToken(context.requestInfo?.headers.get('authorization') ?? null);
       if (!contextKey || contextKey !== apiKey) {
         throw new Error('HTTP request authentication is unavailable.');
       }
-      return createLunidexServer(new LunidexApiClient(requestEnv), {
+      return createLunidexServer(api, {
         maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       });
     },

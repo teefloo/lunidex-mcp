@@ -9,6 +9,8 @@ import { closeAfterResponseBody } from '../src/http.js';
 const projectRoot = process.cwd();
 const userAlphaKey = `alpha-${randomBytes(24).toString('base64url')}`;
 const userBetaKey = `beta-${randomBytes(24).toString('base64url')}`;
+const invalidUserKey = `invalid-${randomBytes(24).toString('base64url')}`;
+const unavailableUserKey = `unavailable-${randomBytes(24).toString('base64url')}`;
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -97,6 +99,17 @@ test('closes the HTTP handler when an SSE response body is cancelled', async () 
 
 test('serves authenticated, isolated Streamable HTTP requests and rejects invalid credentials and origins', async () => {
   const apiRequests: Array<{ path: string; authorization?: string }> = [];
+  const countMeRequests = (apiKey: string): number =>
+    apiRequests.filter(
+      (request) => request.path === '/api/v1/me' && request.authorization === `Bearer ${apiKey}`,
+    ).length;
+  const waitForMeRequests = async (apiKey: string, expectedCount: number): Promise<void> => {
+    const deadline = Date.now() + 5_000;
+    while (countMeRequests(apiKey) < expectedCount && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(countMeRequests(apiKey), expectedCount);
+  };
   const mockApi = createServer((request, response) => {
     const path = request.url ?? '';
     const authorization = request.headers.authorization;
@@ -104,6 +117,34 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
     response.setHeader('content-type', 'application/json');
 
     if (path === '/api/v1/me' && request.method === 'GET') {
+      if (authorization === `Bearer ${invalidUserKey}`) {
+        response.writeHead(401);
+        response.end(
+          JSON.stringify({
+            error: {
+              code: 'INVALID_API_KEY',
+              message: `Rejected token ${invalidUserKey}`,
+              details: { privateFixture: 'must not be forwarded' },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (authorization === `Bearer ${unavailableUserKey}`) {
+        response.writeHead(503);
+        response.end(
+          JSON.stringify({
+            error: {
+              code: 'UPSTREAM_UNAVAILABLE',
+              message: `Temporarily unavailable for ${unavailableUserKey}`,
+              details: { privateFixture: 'must not be forwarded' },
+            },
+          }),
+        );
+        return;
+      }
+
       const account = authorization === `Bearer ${userAlphaKey}` ? 'alpha' : 'beta';
       response.writeHead(200);
       response.end(JSON.stringify({ data: { account } }));
@@ -191,6 +232,7 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
     assert.equal(malformedOrigin.status, 403);
     assert.equal(apiRequests.length, 0);
 
+    const meRequestsBeforeOversize = apiRequests.length;
     const oversizedBody = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -206,7 +248,41 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
     });
     assert.equal(oversizedBody.status, 413);
     assert.equal(oversizedBody.headers.get('connection'), 'close');
-    assert.equal(apiRequests.length, 0);
+    assert.equal(apiRequests.length, meRequestsBeforeOversize + 1);
+    assert.deepEqual(apiRequests.at(-1), {
+      path: '/api/v1/me',
+      authorization: `Bearer ${userAlphaKey}`,
+    });
+
+    const invalidDiscovery = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${invalidUserKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    const invalidDiscoveryText = await invalidDiscovery.text();
+    assert.equal(invalidDiscovery.status, 401);
+    assert.equal(invalidDiscoveryText.includes(invalidUserKey), false);
+    assert.equal(invalidDiscoveryText.includes('privateFixture'), false);
+    assert.equal(countMeRequests(invalidUserKey), 1);
+
+    const unavailableDiscovery = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${unavailableUserKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    });
+    const unavailableDiscoveryText = await unavailableDiscovery.text();
+    assert.equal(unavailableDiscovery.status, 503);
+    assert.equal(unavailableDiscoveryText.includes(unavailableUserKey), false);
+    assert.equal(unavailableDiscoveryText.includes('privateFixture'), false);
+    assert.equal(countMeRequests(unavailableUserKey), 1);
 
     const makeClient = async (
       name: string,
@@ -230,23 +306,38 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
 
     const alpha = await makeClient('composio-lunidex-alpha', userAlphaKey, 'auto', false);
     const beta = await makeClient('composio-lunidex-beta', userBetaKey, 'legacy', true);
+    const alphaMeRequestsBeforeList = countMeRequests(userAlphaKey);
+    // The legacy SDK starts its initial SSE GET asynchronously after the
+    // notifications/initialized POST returns 202. Let that handshake exchange
+    // finish before measuring the single tools/list exchange below.
+    await waitForMeRequests(userBetaKey, 3);
+    const betaMeRequestsBeforeList = countMeRequests(userBetaKey);
+    assert.equal(betaMeRequestsBeforeList, 3);
     const [{ tools: alphaTools }, { tools: betaTools }] = await Promise.all([
       alpha.listTools(),
       beta.listTools(),
     ]);
     assert.equal(alphaTools.length, 13);
     assert.equal(betaTools.length, 13);
+    assert.equal(countMeRequests(userAlphaKey), alphaMeRequestsBeforeList + 1);
+    assert.equal(countMeRequests(userBetaKey), betaMeRequestsBeforeList + 1);
 
+    const alphaMeRequestsBeforeToolCall = countMeRequests(userAlphaKey);
+    const betaMeRequestsBeforeToolCall = countMeRequests(userBetaKey);
     const [alphaProfile, betaProfile] = await Promise.all([
       alpha.callTool({ name: 'get_me', arguments: {} }),
       beta.callTool({ name: 'get_me', arguments: {} }),
     ]);
+    assert.equal(countMeRequests(userAlphaKey), alphaMeRequestsBeforeToolCall + 2);
+    assert.equal(countMeRequests(userBetaKey), betaMeRequestsBeforeToolCall + 2);
     assert.equal(JSON.parse(textContent(alphaProfile)).data.account, 'alpha');
     assert.equal(JSON.parse(textContent(betaProfile)).data.account, 'beta');
 
+    const alphaMeRequestsBeforeInvalidSchema = countMeRequests(userAlphaKey);
     const invalid = await alpha.callTool({ name: 'list_cards', arguments: { limit: 101 } });
     assert.equal(invalid.isError, true);
     assert.equal(apiRequests.filter((request) => request.path === '/api/v1/cards?limit=101').length, 0);
+    assert.equal(countMeRequests(userAlphaKey), alphaMeRequestsBeforeInvalidSchema + 1);
 
     const requestsBeforeComplexityCheck = apiRequests.length;
     let complexityError: string | undefined;
@@ -261,7 +352,8 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
       complexityError = String(error);
     }
     assert.match(complexityError ?? '', /maximum of 305000 elements/i);
-    assert.equal(apiRequests.length, requestsBeforeComplexityCheck);
+    assert.equal(apiRequests.length, requestsBeforeComplexityCheck + 1);
+    assert.equal(apiRequests.at(-1)?.path, '/api/v1/me');
 
     const rejected = await beta.callTool({ name: 'get_summary', arguments: {} });
     const rejectedText = textContent(rejected);
@@ -305,6 +397,10 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
     assert.equal(stdout.includes(userBetaKey), false);
     assert.equal(stderr.includes(userAlphaKey), false);
     assert.equal(stderr.includes(userBetaKey), false);
+    assert.equal(stdout.includes(invalidUserKey), false);
+    assert.equal(stdout.includes(unavailableUserKey), false);
+    assert.equal(stderr.includes(invalidUserKey), false);
+    assert.equal(stderr.includes(unavailableUserKey), false);
   } finally {
     await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
     child.kill('SIGTERM');

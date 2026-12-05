@@ -61,6 +61,8 @@ After the first account connection, Composio syncs the toolkit's tools. Reconnec
 
 Stdio remains the default. Start the optional HTTP server explicitly with `npm start -- --http` or `MCP_TRANSPORT=http npm start`. It listens on `127.0.0.1:3001` by default. Set `MCP_HTTP_HOST=0.0.0.0` only when a container needs to accept traffic through its published port. `MCP_ALLOWED_ORIGINS` adds comma-separated exact Origins; `https://mcp.lunidex.app` is always allowed, and missing Origin is accepted for server-to-server callers such as Composio. Malformed and unlisted Origin values receive `403`.
 
+Before processing each HTTP MCP request, the server verifies the supplied key with Lunidex's `GET /me` endpoint. This adds one API read request per HTTP exchange and uses the connected account's read quota.
+
 The included multi-stage Dockerfile runs as the unprivileged `node` user and does not include a shared API key. `compose.yml` publishes the service only on host loopback, and [`Caddyfile.example`](Caddyfile.example) shows the matching host-level reverse proxy:
 
 Build and start the local Compose service with:
