@@ -6,7 +6,9 @@ const cursorSchema = z.string().optional();
 const languageSchema = z.string().min(1);
 const productIdSchema = z.number().int().safe().min(1);
 const cardIdSchema = z.string().min(1);
+const binderIdSchema = z.uuid();
 const transactionIdSchema = z.uuid();
+const cardVariantSchema = z.enum(['unspecified', 'normal', 'reverse', 'holo']);
 const safeNonNegativeIntegerSchema = z.number().int().safe().min(0);
 const sealedLotSelectionSchema = z.object({
   lotId: z.string().min(1).max(128),
@@ -320,6 +322,219 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
         revision,
         expectedRevision,
       });
+    }),
+  );
+
+  server.registerTool(
+    'list_binders',
+    {
+      description:
+        'List this Lunidex account’s binders. Use the optional q parameter to search binders by name and retrieve a binderId before calling get_binder or binder write tools.',
+      inputSchema: z
+        .object({
+          q: z.string().max(120).optional(),
+          cursor: cursorSchema,
+          limit: z.number().int().min(1).max(100).optional(),
+        })
+        .strict(),
+    },
+    readTool(api, () => 'binders', (input) => ({
+      q: input.q as string | undefined,
+      cursor: input.cursor as string | undefined,
+      limit: input.limit as number | undefined,
+    })),
+  );
+
+  server.registerTool(
+    'get_binder',
+    {
+      description:
+        'Read one binder’s details and paginated cards for this Lunidex account. Call list_binders first if you need to look up the binderId by name.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          cursor: cursorSchema,
+          limit: z.number().int().min(1).max(100).optional(),
+          language: languageSchema.optional(),
+          q: z.string().max(120).optional(),
+        })
+        .strict(),
+    },
+    readTool(
+      api,
+      (input) => `binders/${encodeURIComponent(input.binderId as string)}`,
+      (input) => ({
+        cursor: input.cursor as string | undefined,
+        limit: input.limit as number | undefined,
+        language: input.language as string | undefined,
+        q: input.q as string | undefined,
+      }),
+    ),
+  );
+
+  server.registerTool(
+    'create_binder',
+    {
+      description:
+        'Create a new binder in this Lunidex account. Requires a read_write API key. Returns the created binder including its binderId for subsequent add_cards_to_binder calls.',
+      inputSchema: z
+        .object({
+          name: z.string().trim().min(1).max(120),
+          description: z.string().max(2000).optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => api.post('binders', input)),
+  );
+
+  server.registerTool(
+    'rename_binder',
+    {
+      description:
+        'Update a binder’s name and/or description. Requires a read_write API key and at least one of name or description. Use list_binders with q if you only know the current binder name.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          name: z.string().trim().min(1).max(120).optional(),
+          description: z.string().max(2000).optional(),
+        })
+        .strict()
+        .superRefine((data, context) => {
+          if (data.name === undefined && data.description === undefined) {
+            context.addIssue({
+              code: 'custom',
+              message: 'Provide at least one of name or description to update a binder.',
+            });
+          }
+        }),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.patch(`binders/${encodeURIComponent(binderId as string)}`, body);
+    }),
+  );
+
+  server.registerTool(
+    'add_cards_to_binder',
+    {
+      description:
+        'Add up to 100 cards to a binder in a single call. Requires a read_write API key. If you only know the binder name, call list_binders with q first to get the binderId; use onDuplicate ("increment", "set", or "skip") and optional syncCollection to control duplicate and collection behavior.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          cards: z
+            .array(
+              z
+                .object({
+                  cardId: cardIdSchema,
+                  language: languageSchema,
+                  variant: cardVariantSchema.optional(),
+                  quantity: z.number().int().safe().min(0).max(9999).optional(),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(100),
+          onDuplicate: z.enum(['increment', 'set', 'skip']).optional(),
+          syncCollection: z.boolean().optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.post(`binders/${encodeURIComponent(binderId as string)}/cards`, body);
+    }),
+  );
+
+  server.registerTool(
+    'set_binder_card_quantity',
+    {
+      description:
+        'Set the absolute quantity (0–9999) of one card in a binder. Requires a read_write API key; quantity 0 removes the card from the binder. For adding multiple cards at once, prefer add_cards_to_binder.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          cardId: cardIdSchema,
+          language: languageSchema,
+          quantity: z.number().int().safe().min(0).max(9999),
+          variant: cardVariantSchema.optional(),
+          syncCollection: z.boolean().optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { binderId, cardId, ...body } = input;
+      return api.put(
+        `binders/${encodeURIComponent(binderId as string)}/cards/${encodeURIComponent(cardId as string)}`,
+        body,
+      );
+    }),
+  );
+
+  server.registerTool(
+    'move_binder_cards',
+    {
+      description:
+        'Move up to 100 cards from sourceBinderId to a different targetBinderId in one call. Requires a read_write API key. Use list_binders first if you need to resolve binder names to UUIDs.',
+      inputSchema: z
+        .object({
+          sourceBinderId: binderIdSchema,
+          targetBinderId: binderIdSchema,
+          cards: z
+            .array(
+              z
+                .object({
+                  cardId: cardIdSchema,
+                  language: languageSchema,
+                  quantity: z.number().int().safe().min(1).max(9999).optional(),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(100),
+        })
+        .strict()
+        .superRefine((data, context) => {
+          if (data.sourceBinderId === data.targetBinderId) {
+            context.addIssue({
+              code: 'custom',
+              path: ['targetBinderId'],
+              message: 'targetBinderId must be different from sourceBinderId.',
+            });
+          }
+        }),
+    },
+    writeTool(api, (input) => {
+      const { sourceBinderId, ...body } = input;
+      return api.post(`binders/${encodeURIComponent(sourceBinderId as string)}/cards/move`, body);
+    }),
+  );
+
+  server.registerTool(
+    'remove_cards_from_binder',
+    {
+      description:
+        'Remove up to 100 cards from a binder in one call. Requires a read_write API key. Use list_binders first if you need to look up the binderId by name.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          cards: z
+            .array(
+              z
+                .object({
+                  cardId: cardIdSchema,
+                  language: languageSchema,
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(100),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.post(`binders/${encodeURIComponent(binderId as string)}/cards/remove`, body);
     }),
   );
 }
