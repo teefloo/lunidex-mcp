@@ -29,7 +29,7 @@ function textContent(result: { content: Array<{ type: string; text?: string }> }
   return item.text;
 }
 
-test('registers the nine read tools and four verified write tools', async () => {
+test('registers all 21 read and write tools including binder tools', async () => {
   const api = new LunidexApiClient({});
   const session = await connectInMemory(api);
   try {
@@ -50,6 +50,14 @@ test('registers the nine read tools and four verified write tools', async () => 
         'create_sealed_transaction',
         'update_sealed_transaction',
         'void_sealed_transaction',
+        'list_binders',
+        'get_binder',
+        'create_binder',
+        'rename_binder',
+        'add_cards_to_binder',
+        'set_binder_card_quantity',
+        'move_binder_cards',
+        'remove_cards_from_binder',
       ],
     );
   } finally {
@@ -512,6 +520,266 @@ test('returns a clear MCP configuration error when the key is absent', async () 
     assert.match(responseText, /MISSING_API_KEY/);
     assert.match(responseText, /LUNIDEX_API_KEY/);
     assert.equal(requests, 0);
+  } finally {
+    await session.close();
+  }
+});
+
+test('maps binder read and write tools to their verified Lunidex API routes, queries, and bodies', async () => {
+  const requests: Array<{
+    method: string;
+    pathname: string;
+    query: Record<string, string>;
+    body: unknown;
+    authorization: string | null;
+  }> = [];
+  const apiKey = 'binder-test-key';
+  const api = new LunidexApiClient(
+    {
+      LUNIDEX_API_KEY: apiKey,
+      LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43123/api/v1',
+    },
+    async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      requests.push({
+        method: init?.method ?? 'GET',
+        pathname: url.pathname,
+        query: Object.fromEntries(url.searchParams.entries()),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        authorization: headers.get('authorization'),
+      });
+      return new Response(JSON.stringify({ data: { ok: true } }), { status: 200 });
+    },
+  );
+  const session = await connectInMemory(api);
+  const binderId = '11111111-1111-4111-8111-111111111111';
+  const targetBinderId = '22222222-2222-4222-8222-222222222222';
+  try {
+    const calls = [
+      {
+        name: 'list_binders',
+        arguments: { q: 'Trade', cursor: 'binders-next', limit: 20 },
+      },
+      {
+        name: 'get_binder',
+        arguments: { binderId, cursor: 'cards-next', limit: 50, language: 'fr', q: 'Pikachu' },
+      },
+      {
+        name: 'create_binder',
+        arguments: { name: '  Trade Binder  ', description: 'Duplicates for trade' },
+      },
+      {
+        name: 'rename_binder',
+        arguments: { binderId, name: 'Main Trade Binder', description: 'Updated desc' },
+      },
+      {
+        name: 'add_cards_to_binder',
+        arguments: {
+          binderId,
+          cards: [
+            { cardId: 'base1-4', language: 'fr', variant: 'holo', quantity: 2 },
+            { cardId: 'base1-25', language: 'en' },
+          ],
+          onDuplicate: 'increment',
+          syncCollection: true,
+        },
+      },
+      {
+        name: 'set_binder_card_quantity',
+        arguments: {
+          binderId,
+          cardId: 'base1-4',
+          language: 'fr',
+          quantity: 3,
+          variant: 'holo',
+          syncCollection: false,
+        },
+      },
+      {
+        name: 'move_binder_cards',
+        arguments: {
+          sourceBinderId: binderId,
+          targetBinderId,
+          cards: [{ cardId: 'base1-4', language: 'fr', quantity: 1 }],
+        },
+      },
+      {
+        name: 'remove_cards_from_binder',
+        arguments: {
+          binderId,
+          cards: [{ cardId: 'base1-25', language: 'en' }],
+        },
+      },
+    ];
+
+    for (const call of calls) {
+      const result = await session.client.callTool(call);
+      assert.equal(result.isError ?? false, false, `${call.name} should succeed`);
+    }
+
+    assert.deepEqual(requests, [
+      {
+        method: 'GET',
+        pathname: '/api/v1/binders',
+        query: { q: 'Trade', cursor: 'binders-next', limit: '20' },
+        body: null,
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'GET',
+        pathname: `/api/v1/binders/${binderId}`,
+        query: { cursor: 'cards-next', limit: '50', language: 'fr', q: 'Pikachu' },
+        body: null,
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'POST',
+        pathname: '/api/v1/binders',
+        query: {},
+        body: { name: 'Trade Binder', description: 'Duplicates for trade' },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'PATCH',
+        pathname: `/api/v1/binders/${binderId}`,
+        query: {},
+        body: { name: 'Main Trade Binder', description: 'Updated desc' },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'POST',
+        pathname: `/api/v1/binders/${binderId}/cards`,
+        query: {},
+        body: {
+          cards: [
+            { cardId: 'base1-4', language: 'fr', variant: 'holo', quantity: 2 },
+            { cardId: 'base1-25', language: 'en' },
+          ],
+          onDuplicate: 'increment',
+          syncCollection: true,
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'PUT',
+        pathname: `/api/v1/binders/${binderId}/cards/base1-4`,
+        query: {},
+        body: {
+          language: 'fr',
+          quantity: 3,
+          variant: 'holo',
+          syncCollection: false,
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'POST',
+        pathname: `/api/v1/binders/${binderId}/cards/move`,
+        query: {},
+        body: {
+          targetBinderId,
+          cards: [{ cardId: 'base1-4', language: 'fr', quantity: 1 }],
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'POST',
+        pathname: `/api/v1/binders/${binderId}/cards/remove`,
+        query: {},
+        body: {
+          cards: [{ cardId: 'base1-25', language: 'en' }],
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+test('validates binder tool inputs with Zod before making API calls', async () => {
+  let requests = 0;
+  const api = new LunidexApiClient(
+    { LUNIDEX_API_KEY: 'binder-validation-key' },
+    async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ data: {} }), { status: 200 });
+    },
+  );
+  const session = await connectInMemory(api);
+  const binderId = '11111111-1111-4111-8111-111111111111';
+  try {
+    const invalidCalls = [
+      { name: 'rename_binder', arguments: { binderId } },
+      { name: 'move_binder_cards', arguments: { sourceBinderId: binderId, targetBinderId: binderId, cards: [{ cardId: 'base1-4', language: 'fr' }] } },
+      { name: 'add_cards_to_binder', arguments: { binderId, cards: [] } },
+      { name: 'move_binder_cards', arguments: { sourceBinderId: binderId, targetBinderId: '22222222-2222-4222-8222-222222222222', cards: [] } },
+      { name: 'remove_cards_from_binder', arguments: { binderId, cards: [] } },
+      { name: 'get_binder', arguments: { binderId: 'not-a-uuid' } },
+      { name: 'create_binder', arguments: { name: '   ' } },
+      { name: 'list_binders', arguments: { q: 'x'.repeat(121) } },
+      { name: 'set_binder_card_quantity', arguments: { binderId, cardId: 'base1-4', language: 'fr', quantity: 10_000 } },
+      { name: 'move_binder_cards', arguments: { sourceBinderId: binderId, targetBinderId: '22222222-2222-4222-8222-222222222222', cards: [{ cardId: 'base1-4', language: 'fr', quantity: 0 }] } },
+      { name: 'list_binders', arguments: { unknownField: true } },
+    ];
+
+    for (const call of invalidCalls) {
+      const result = await session.client.callTool(call);
+      assert.equal(result.isError, true, `${call.name} should fail validation`);
+    }
+    assert.equal(requests, 0);
+  } finally {
+    await session.close();
+  }
+});
+
+test('surfaces upstream 403, 404, and 422 errors on binder tools and redacts LUNIDEX_API_KEY', async () => {
+  const apiKey = `binder-secret-${randomBytes(12).toString('base64url')}`;
+  const statuses = [
+    { status: 403, code: 'INSUFFICIENT_PERMISSION', message: `Forbidden for ${apiKey}` },
+    { status: 404, code: 'NOT_FOUND', message: `Binder not found for ${apiKey}` },
+    { status: 422, code: 'VALIDATION_ERROR', message: `Invalid card quantity for ${apiKey}` },
+  ];
+  let callIndex = 0;
+  const api = new LunidexApiClient(
+    {
+      LUNIDEX_API_KEY: apiKey,
+      LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43124/api/v1',
+    },
+    async () => {
+      const current = statuses[callIndex++];
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: current.code,
+            message: current.message,
+            details: { secret: apiKey },
+          },
+        }),
+        { status: current.status },
+      );
+    },
+  );
+  const session = await connectInMemory(api);
+  const binderId = '11111111-1111-4111-8111-111111111111';
+  try {
+    const calls = [
+      { name: 'create_binder', arguments: { name: 'Forbidden Binder' } },
+      { name: 'get_binder', arguments: { binderId } },
+      { name: 'add_cards_to_binder', arguments: { binderId, cards: [{ cardId: 'base1-4', language: 'fr' }] } },
+    ];
+
+    for (let i = 0; i < calls.length; i++) {
+      const result = await session.client.callTool(calls[i]);
+      const text = textContent(result);
+      assert.equal(result.isError, true);
+      assert.match(text, new RegExp(statuses[i].code));
+      assert.match(text, /\[redacted\]/);
+      assert.equal(text.includes(apiKey), false);
+      assert.equal(text.includes('details'), false);
+    }
+    assert.equal(callIndex, 3);
   } finally {
     await session.close();
   }

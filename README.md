@@ -4,8 +4,8 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that l
 
 ## Features
 
-- Read account details, card holdings, sealed product positions, and transactions.
-- Set card quantities and create, update, or void sealed product transactions.
+- Read account details, card holdings, binders, sealed product positions, and transactions.
+- Set card quantities, manage binders and their cards, and create, update, or void sealed product transactions.
 - Read the public Lunidex OpenAPI document through the `lunidex://api/openapi` resource.
 - In stdio mode, keep the API key in the MCP host's server environment; in HTTP mode, each caller supplies their own key in the Authorization header.
 - Redact API keys from successful tool results, upstream error messages, and server output.
@@ -55,7 +55,7 @@ Create a Custom MCP toolkit with the following authentication scheme. Composio's
 
 In Composio, choose **Private** when the toolkit is only for your own Lunidex account; per-user private toolkits require a Pro plan. Shared toolkits (`user_id: "all"`) are available on all plans. Each Composio user must connect their own Lunidex API key in either setup. Keep one toolkit per Lunidex user/account when separate ownership and administration are needed. Do not configure a shared server-side `LUNIDEX_API_KEY` for HTTP mode.
 
-After the first account connection, Composio syncs the toolkit's tools. Reconnect or resync after changing the MCP tool surface. Use `read_write` API keys only for users who should be able to call the four write tools; the Lunidex API still checks each key's permissions.
+After the first account connection, Composio syncs the toolkit's tools. Reconnect or resync Composio after deploying changes to the MCP tool surface (such as adding new tools). Use `read_write` API keys only for users who should be able to call write tools; the Lunidex API still checks each key's permissions.
 
 ## HTTP mode and local reverse proxy
 
@@ -112,6 +112,8 @@ Successful calls return the Lunidex JSON response envelope as text. Structured u
 | `get_sealed_position` | `GET /sealed/positions/{productId}` | Positive integer `productId` |
 | `list_sealed_transactions` | `GET /sealed/transactions` | Optional `cursor`, `limit` (1–100), `language`, `productId`, `type` (`buy`, `sell`, `exchange`), `includeVoided`, `voided` |
 | `get_sealed_transaction` | `GET /sealed/transactions/{id}` | Transaction UUID `id` |
+| `list_binders` | `GET /binders` | Optional `q` (max 120 chars), `cursor`, `limit` (1–100) |
+| `get_binder` | `GET /binders/{binderId}` | Binder UUID `binderId`; optional `cursor`, `limit` (1–100), `language`, `q` (max 120 chars) |
 
 Opaque cursors are passed through unchanged; pagination behavior follows the Lunidex API.
 
@@ -123,6 +125,12 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `create_sealed_transaction` | `POST /sealed/transactions` | Transaction draft, current account `expectedRevision`, and `idempotencyKey` (8–200 characters) |
 | `update_sealed_transaction` | `PATCH /sealed/transactions/{id}` | Transaction UUID `id`, current transaction `revision`, current account `expectedRevision`, and replacement transaction draft |
 | `void_sealed_transaction` | `POST /sealed/transactions/{id}/void` | Transaction UUID `id`, current transaction `revision`, and current account `expectedRevision` |
+| `create_binder` | `POST /binders` | `name` (1–120 trimmed chars); optional `description` (max 2000 chars) |
+| `rename_binder` | `PATCH /binders/{binderId}` | Binder UUID `binderId`, and at least one of `name` (1–120 trimmed chars) or `description` (max 2000 chars) |
+| `add_cards_to_binder` | `POST /binders/{binderId}/cards` | Binder UUID `binderId`, `cards` (1–100 items with `cardId`, `language`, optional `variant` and `quantity` 0–9999); optional `onDuplicate` (`increment`, `set`, `skip`), `syncCollection` |
+| `set_binder_card_quantity` | `PUT /binders/{binderId}/cards/{cardId}` | Binder UUID `binderId`, `cardId`, `language`, `quantity` (0–9999); optional `variant`, `syncCollection` |
+| `move_binder_cards` | `POST /binders/{sourceBinderId}/cards/move` | Distinct UUIDs `sourceBinderId` and `targetBinderId`, `cards` (1–100 items with `cardId`, `language`, optional `quantity` 1–9999) |
+| `remove_cards_from_binder` | `POST /binders/{binderId}/cards/remove` | Binder UUID `binderId`, `cards` (1–100 items with `cardId`, `language`) |
 
 Transaction drafts include `kind` (`buy`, `sell`, `exchange`), `cardmarketProductId`, `language`, `date`, and `quantity`. Optional fields include unit price, fees, shipping, discounts, payment fees, other costs, exchange details, and allocation method (`fifo` or `manual`). Amounts are in cents. The server validates tool inputs; Lunidex applies its own permission checks, business rules, and rate limits.
 
