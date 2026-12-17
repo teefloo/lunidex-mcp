@@ -93,11 +93,14 @@ test('starts the stdio server and lists/calls tools and a public resource agains
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 21);
+    assert.equal(tools.length, 24);
     assert.ok(tools.some((tool) => tool.name === 'get_me'));
     assert.ok(tools.some((tool) => tool.name === 'get_sealed_transaction'));
     assert.ok(tools.some((tool) => tool.name === 'set_card_quantity'));
     assert.ok(tools.some((tool) => tool.name === 'create_sealed_transaction'));
+    assert.ok(tools.some((tool) => tool.name === 'get_binder_layout'));
+    assert.ok(tools.some((tool) => tool.name === 'move_binder_card'));
+    assert.ok(tools.some((tool) => tool.name === 'set_binder_layout'));
 
     const { resources } = await client.listResources();
     assert.deepEqual(resources.map((resource) => resource.uri), ['lunidex://api/openapi']);

@@ -114,6 +114,7 @@ Successful calls return the Lunidex JSON response envelope as text. Structured u
 | `get_sealed_transaction` | `GET /sealed/transactions/{id}` | Transaction UUID `id` |
 | `list_binders` | `GET /binders` | Optional `q` (max 120 chars), `cursor`, `limit` (1–100) |
 | `get_binder` | `GET /binders/{binderId}` | Binder UUID `binderId`; optional `cursor`, `limit` (1–100), `language`, `q` (max 120 chars) |
+| `get_binder_layout` | `GET /binders/{binderId}/layout` | Binder UUID `binderId`; optional `page` (≥ 1), `includeMetadata` (boolean) |
 
 Opaque cursors are passed through unchanged; pagination behavior follows the Lunidex API.
 
@@ -131,6 +132,8 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `set_binder_card_quantity` | `PUT /binders/{binderId}/cards/{cardId}` | Binder UUID `binderId`, `cardId`, `language`, `quantity` (0–9999); optional `variant`, `syncCollection` |
 | `move_binder_cards` | `POST /binders/{sourceBinderId}/cards/move` | Distinct UUIDs `sourceBinderId` and `targetBinderId`, `cards` (1–100 items with `cardId`, `language`, optional `quantity` 1–9999) |
 | `remove_cards_from_binder` | `POST /binders/{binderId}/cards/remove` | Binder UUID `binderId`, `cards` (1–100 items with `cardId`, `language`) |
+| `move_binder_card` | `POST /binders/{binderId}/layout/move` | Binder UUID `binderId`, `cardId`, `language`, `targetPage` (≥ 1), `targetSlot` (1–16); optional `copyIndex` (0–9998), `mode` (`insert`, `swap`), `expectedSnapshot` |
+| `set_binder_layout` | `PUT /binders/{binderId}/layout` | Binder UUID `binderId`, at least one of `gridPreset` (`2x2`, `3x3`, `4x3`, `4x4`) or `cardOrder` (up to 10,000 items with `cardId`, `language`, optional `copyIndex`, `copyCount`); optional `expectedSnapshot` |
 
 Transaction drafts include `kind` (`buy`, `sell`, `exchange`), `cardmarketProductId`, `language`, `date`, and `quantity`. Optional fields include unit price, fees, shipping, discounts, payment fees, other costs, exchange details, and allocation method (`fifo` or `manual`). Amounts are in cents. The server validates tool inputs; Lunidex applies its own permission checks, business rules, and rate limits.
 

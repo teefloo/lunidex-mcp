@@ -138,11 +138,12 @@ async function main(): Promise<void> {
     await client.connect(transport);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 21, 'Docker image should expose all 21 Lunidex tools.');
+    assert.equal(tools.length, 24, 'Docker image should expose all 24 Lunidex tools.');
     const toolNames = new Set(tools.map((tool) => tool.name));
     for (const name of [
       'list_binders', 'get_binder', 'create_binder', 'rename_binder',
       'add_cards_to_binder', 'set_binder_card_quantity', 'move_binder_cards', 'remove_cards_from_binder',
+      'get_binder_layout', 'move_binder_card', 'set_binder_layout',
     ]) {
       assert.ok(toolNames.has(name), `Docker image is missing binder tool ${name}.`);
     }
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
 
     const logs = await run('docker', ['logs', containerName], true);
     assert.equal(logs.includes(testApiKey), false, 'Container logs must not include the test API key.');
-    console.log('Docker smoke passed: 401 auth gate, mock-authenticated profile, 21 tools including binder operations, validation, and no key in logs.');
+    console.log('Docker smoke passed: 401 auth gate, mock-authenticated profile, 24 tools including binder operations, validation, and no key in logs.');
   } finally {
     await client?.close().catch(() => undefined);
     if (containerStarted) {

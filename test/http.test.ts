@@ -317,8 +317,8 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
       alpha.listTools(),
       beta.listTools(),
     ]);
-    assert.equal(alphaTools.length, 21);
-    assert.equal(betaTools.length, 21);
+    assert.equal(alphaTools.length, 24);
+    assert.equal(betaTools.length, 24);
     assert.equal(countMeRequests(userAlphaKey), alphaMeRequestsBeforeList + 1);
     assert.equal(countMeRequests(userBetaKey), betaMeRequestsBeforeList + 1);
 

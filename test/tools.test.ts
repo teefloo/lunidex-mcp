@@ -29,7 +29,7 @@ function textContent(result: { content: Array<{ type: string; text?: string }> }
   return item.text;
 }
 
-test('registers all 21 read and write tools including binder tools', async () => {
+test('registers all 24 read and write tools including binder tools', async () => {
   const api = new LunidexApiClient({});
   const session = await connectInMemory(api);
   try {
@@ -58,6 +58,9 @@ test('registers all 21 read and write tools including binder tools', async () =>
         'set_binder_card_quantity',
         'move_binder_cards',
         'remove_cards_from_binder',
+        'get_binder_layout',
+        'move_binder_card',
+        'set_binder_layout',
       ],
     );
   } finally {
@@ -611,6 +614,39 @@ test('maps binder read and write tools to their verified Lunidex API routes, que
           cards: [{ cardId: 'base1-25', language: 'en' }],
         },
       },
+      {
+        name: 'get_binder_layout',
+        arguments: {
+          binderId,
+          page: 2,
+          includeMetadata: true,
+        },
+      },
+      {
+        name: 'move_binder_card',
+        arguments: {
+          binderId,
+          cardId: 'base1-4',
+          language: 'fr',
+          copyIndex: 0,
+          targetPage: 1,
+          targetSlot: 9,
+          mode: 'swap',
+          expectedSnapshot: 'snap-123',
+        },
+      },
+      {
+        name: 'set_binder_layout',
+        arguments: {
+          binderId,
+          gridPreset: '3x3',
+          cardOrder: [
+            { cardId: 'base1-4', language: 'fr', copyIndex: 0, copyCount: 1 },
+            { cardId: 'base1-25', language: 'en', copyCount: 2 },
+          ],
+          expectedSnapshot: 'snap-124',
+        },
+      },
     ];
 
     for (const call of calls) {
@@ -692,6 +728,42 @@ test('maps binder read and write tools to their verified Lunidex API routes, que
         },
         authorization: `Bearer ${apiKey}`,
       },
+      {
+        method: 'GET',
+        pathname: `/api/v1/binders/${binderId}/layout`,
+        query: { page: '2', includeMetadata: 'true' },
+        body: null,
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'POST',
+        pathname: `/api/v1/binders/${binderId}/layout/move`,
+        query: {},
+        body: {
+          cardId: 'base1-4',
+          language: 'fr',
+          copyIndex: 0,
+          targetPage: 1,
+          targetSlot: 9,
+          mode: 'swap',
+          expectedSnapshot: 'snap-123',
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
+      {
+        method: 'PUT',
+        pathname: `/api/v1/binders/${binderId}/layout`,
+        query: {},
+        body: {
+          gridPreset: '3x3',
+          cardOrder: [
+            { cardId: 'base1-4', language: 'fr', copyIndex: 0, copyCount: 1 },
+            { cardId: 'base1-25', language: 'en', copyCount: 2 },
+          ],
+          expectedSnapshot: 'snap-124',
+        },
+        authorization: `Bearer ${apiKey}`,
+      },
     ]);
   } finally {
     await session.close();
@@ -722,6 +794,15 @@ test('validates binder tool inputs with Zod before making API calls', async () =
       { name: 'set_binder_card_quantity', arguments: { binderId, cardId: 'base1-4', language: 'fr', quantity: 10_000 } },
       { name: 'move_binder_cards', arguments: { sourceBinderId: binderId, targetBinderId: '22222222-2222-4222-8222-222222222222', cards: [{ cardId: 'base1-4', language: 'fr', quantity: 0 }] } },
       { name: 'list_binders', arguments: { unknownField: true } },
+      { name: 'get_binder_layout', arguments: { binderId: 'not-a-uuid' } },
+      { name: 'get_binder_layout', arguments: { binderId, page: 0 } },
+      { name: 'move_binder_card', arguments: { binderId, cardId: 'base1-4', language: 'fr', targetPage: 1, targetSlot: 17 } },
+      { name: 'move_binder_card', arguments: { binderId, cardId: 'base1-4', language: 'fr', targetPage: 0, targetSlot: 1 } },
+      { name: 'move_binder_card', arguments: { binderId, cardId: 'base1-4', language: 'fr', copyIndex: 9_999, targetPage: 1, targetSlot: 1 } },
+      { name: 'set_binder_layout', arguments: { binderId } },
+      { name: 'set_binder_layout', arguments: { binderId, expectedSnapshot: 'snap-123' } },
+      { name: 'set_binder_layout', arguments: { binderId, gridPreset: '5x5' } },
+      { name: 'set_binder_layout', arguments: { binderId, cardOrder: [{ cardId: 'base1-4', language: 'fr', copyCount: 0 }] } },
     ];
 
     for (const call of invalidCalls) {
@@ -734,11 +815,12 @@ test('validates binder tool inputs with Zod before making API calls', async () =
   }
 });
 
-test('surfaces upstream 403, 404, and 422 errors on binder tools and redacts LUNIDEX_API_KEY', async () => {
+test('surfaces upstream 403, 404, 409, and 422 errors on binder tools and redacts LUNIDEX_API_KEY', async () => {
   const apiKey = `binder-secret-${randomBytes(12).toString('base64url')}`;
   const statuses = [
     { status: 403, code: 'INSUFFICIENT_PERMISSION', message: `Forbidden for ${apiKey}` },
     { status: 404, code: 'NOT_FOUND', message: `Binder not found for ${apiKey}` },
+    { status: 409, code: 'STALE_SNAPSHOT', message: `Snapshot mismatch for ${apiKey}` },
     { status: 422, code: 'VALIDATION_ERROR', message: `Invalid card quantity for ${apiKey}` },
   ];
   let callIndex = 0;
@@ -767,6 +849,7 @@ test('surfaces upstream 403, 404, and 422 errors on binder tools and redacts LUN
     const calls = [
       { name: 'create_binder', arguments: { name: 'Forbidden Binder' } },
       { name: 'get_binder', arguments: { binderId } },
+      { name: 'set_binder_layout', arguments: { binderId, gridPreset: '4x4', expectedSnapshot: 'stale-snap' } },
       { name: 'add_cards_to_binder', arguments: { binderId, cards: [{ cardId: 'base1-4', language: 'fr' }] } },
     ];
 
@@ -779,7 +862,7 @@ test('surfaces upstream 403, 404, and 422 errors on binder tools and redacts LUN
       assert.equal(text.includes(apiKey), false);
       assert.equal(text.includes('details'), false);
     }
-    assert.equal(callIndex, 3);
+    assert.equal(callIndex, 4);
   } finally {
     await session.close();
   }
