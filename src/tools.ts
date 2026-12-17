@@ -537,4 +537,91 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
       return api.post(`binders/${encodeURIComponent(binderId as string)}/cards/remove`, body);
     }),
   );
+
+  server.registerTool(
+    'get_binder_layout',
+    {
+      description:
+        'Read the page-by-page layout, grid preset (2x2, 3x3, 4x3, 4x4), slots, and current snapshot token of a binder. Pass includeMetadata: true when planning a reorganization so each occupied slot includes card metadata alongside free/occupied slot positions, and pass page (1-based) to inspect a single page. Use the returned snapshot as expectedSnapshot in set_binder_layout or move_binder_card, then call get_binder_layout again to verify the updated layout.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          page: z.number().int().safe().min(1).optional(),
+          includeMetadata: z.boolean().optional(),
+        })
+        .strict(),
+    },
+    readTool(
+      api,
+      (input) => `binders/${encodeURIComponent(input.binderId as string)}/layout`,
+      (input) => ({
+        page: input.page as number | undefined,
+        includeMetadata: input.includeMetadata as boolean | undefined,
+      }),
+    ),
+  );
+
+  server.registerTool(
+    'move_binder_card',
+    {
+      description:
+        'Move a single card copy in a binder layout to targetPage (1-based) and targetSlot (1–16) using mode ("insert" or "swap"). Requires a read_write API key. Call get_binder_layout first (with includeMetadata: true if inspecting cards) to check free/occupied slots and obtain the current snapshot, pass it as expectedSnapshot for optimistic concurrency (409 on mismatch), and call get_binder_layout afterwards to verify the result. For bulk reordering or changing gridPreset, prefer set_binder_layout.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          cardId: cardIdSchema,
+          language: languageSchema,
+          copyIndex: z.number().int().safe().min(0).max(9_998).optional(),
+          targetPage: z.number().int().safe().min(1),
+          targetSlot: z.number().int().safe().min(1).max(16),
+          mode: z.enum(['insert', 'swap']).optional(),
+          expectedSnapshot: z.string().min(1).max(128).optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.post(`binders/${encodeURIComponent(binderId as string)}/layout/move`, body);
+    }),
+  );
+
+  server.registerTool(
+    'set_binder_layout',
+    {
+      description:
+        'Update a binder’s gridPreset ("2x2", "3x3", "4x3", "4x4") and/or full cardOrder in one call. Requires a read_write API key and at least one of gridPreset or cardOrder. Recommended workflow: call get_binder_layout with includeMetadata: true first to inspect free/occupied slots, card metadata, and the current snapshot; compute the new order; pass expectedSnapshot to set_binder_layout (409 on mismatch); then call get_binder_layout again to verify the final layout. For moving a single card copy, use move_binder_card.',
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          gridPreset: z.enum(['2x2', '3x3', '4x3', '4x4']).optional(),
+          cardOrder: z
+            .array(
+              z
+                .object({
+                  cardId: cardIdSchema,
+                  language: languageSchema,
+                  copyIndex: z.number().int().safe().min(0).max(9_998).optional(),
+                  copyCount: z.number().int().safe().min(1).max(9_999).optional(),
+                })
+                .strict(),
+            )
+            .max(10_000)
+            .optional(),
+          expectedSnapshot: z.string().min(1).max(128).optional(),
+        })
+        .strict()
+        .superRefine((data, context) => {
+          if (data.gridPreset === undefined && data.cardOrder === undefined) {
+            context.addIssue({
+              code: 'custom',
+              message: 'Provide at least one of gridPreset or cardOrder to update a binder layout.',
+            });
+          }
+        }),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.put(`binders/${encodeURIComponent(binderId as string)}/layout`, body);
+    }),
+  );
 }
