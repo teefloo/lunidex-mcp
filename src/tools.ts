@@ -5,6 +5,7 @@ import { LunidexApiClient, type Query, toPublicError } from './api.js';
 const cursorSchema = z.string().optional();
 const languageSchema = z.string().min(1);
 const productIdSchema = z.number().int().safe().min(1);
+const sealedAliasProductIdSchema = productIdSchema.max(2_147_483_647);
 const cardIdSchema = z.string().min(1);
 const accountCardIdSchema = z.string().trim().max(128)
   .regex(/^[a-z0-9][a-z0-9._:-]*-[a-z0-9][a-z0-9._:-]*$/i);
@@ -836,7 +837,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     {
       description: 'Read your private display name for a sealed product; null means the catalogue name is used.',
       annotations: { readOnlyHint: true },
-      inputSchema: z.object({ productId: productIdSchema }).strict(),
+      inputSchema: z.object({ productId: sealedAliasProductIdSchema }).strict(),
     },
     readTool(api, (input) => `sealed/aliases/${String(input.productId)}`),
   );
@@ -847,7 +848,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
       description:
         'Set your private display name for a sealed product without changing its holdings or transactions. Pass null or an empty string to restore the catalogue name. Requires a read_write key.',
       annotations: { idempotentHint: true, destructiveHint: true },
-      inputSchema: z.object({ productId: productIdSchema, alias: z.string().trim().max(512).nullable() }).strict(),
+      inputSchema: z.object({ productId: sealedAliasProductIdSchema, alias: z.string().trim().max(512).nullable() }).strict(),
     },
     writeTool(api, (input) => api.put(`sealed/aliases/${String(input.productId)}`, { alias: input.alias })),
   );

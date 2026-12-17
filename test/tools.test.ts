@@ -987,6 +987,8 @@ test('maps card search, notes, wishlist and deck tools to the approved account r
       { name: 'delete_deck', arguments: { deckId } },
       { name: 'delete_deck', arguments: { deckId, confirm: false } },
       { name: 'delete_binder', arguments: { binderId, confirm: false } },
+      { name: 'get_sealed_alias', arguments: { productId: 2_147_483_648 } },
+      { name: 'set_sealed_alias', arguments: { productId: 2_147_483_648, alias: 'Too large' } },
       { name: 'set_sealed_alias', arguments: { productId: 895551 } },
       { name: 'set_sealed_alias', arguments: { productId: 895551, alias: 'x'.repeat(513) } },
       { name: 'set_deck_card_quantity', arguments: { deckId, cardId, language: 'fr', quantity: 61 } },

@@ -20,6 +20,8 @@ untouched.
    operator's secret manager. Never place a real key in an environment file,
    Compose file, shell history, URL, command output, or deployment log. The HTTP
    container does not require a shared `LUNIDEX_API_KEY`.
+5. If the reviewed MCP release adds or changes API routes, verify those routes
+   on the matching approved Lunidex API release before installing the MCP.
 
 ## DNS and TLS preflight
 
@@ -73,15 +75,19 @@ expected; after installation, an unauthenticated POST should return `401` with
 
    It should return `401`, not redirect. Use the MCP Inspector or a Composio
    Custom MCP connection with a dedicated test user's Lunidex key to verify
-   `tools/list` returns 13 tools. Test account isolation with two distinct test
-   accounts and their own keys; each `get_me` result must identify the matching
-   account. Check read-only credentials can read and that Lunidex rejects every
-   write tool, then verify write-enabled behavior only with disposable test
-   data and idempotency keys.
+   `tools/list` matches the tool inventory in the README at the reviewed commit.
+   Verify account isolation with two distinct test accounts and their own keys;
+   each `get_me` result must identify the matching account. Check read-only
+   credentials can read and that Lunidex rejects writes. With an approved
+   write-enabled test account only, exercise one card, binder, deck, and sealed
+   transaction (including metadata read-back and correction) with disposable
+   data. Use a separate idempotency key for each new sealed transaction.
 4. In Composio, configure the endpoint as
    `https://mcp.lunidex.app/mcp` and send each user's key in
    `Authorization: Bearer {{generic_api_key}}`. Never put keys in the endpoint
-   URL or in a shared server environment variable.
+   URL or in a shared server environment variable. Resync or reconnect the
+   Composio toolkit after the MCP passes verification, then verify the new
+   tools appear in the connected toolkit.
 
 ## Rollback
 

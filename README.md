@@ -6,7 +6,7 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that l
 
 - Read account details; find cards even if you do not own them; read your holdings, notes, wishlist, decks, and binders.
 - Set card quantities and notes, add or remove wishlist entries, manage decks and binders, and create, update, or void sealed transactions.
-- Find remaining sealed lots for manual allocation record store, counterparty, storage, and notes on transactions, and manage private sealed product aliases.
+- Find remaining sealed lots for manual allocation, record store, counterparty, storage, and notes on transactions, and manage private sealed product aliases.
 - Read the public Lunidex OpenAPI document through the `lunidex://api/openapi` resource.
 - In stdio mode, keep the API key in the MCP host's server environment; in HTTP mode, each caller supplies their own key in the Authorization header.
 - Redact API keys from successful tool results, upstream error messages, and server output.
@@ -116,7 +116,7 @@ Successful calls return the Lunidex JSON response envelope as text. Structured u
 | `search_sealed_catalogue` | `GET /sealed/catalogue` | Optional `q` (up to 150 Unicode code points), `cursor` |
 | `list_sealed_positions` | `GET /sealed/positions` | Optional `cursor`, `limit` (1–100), `language` (`unknown`, `en`, `fr`, `es`, `de`, `it`, `ja`), `productId` |
 | `get_sealed_position` | `GET /sealed/positions/{productId}` | Positive integer `productId`; optional `includeLots` (boolean) |
-| `get_sealed_alias` | `GET /sealed/aliases/{productId}` | Positive integer `productId` |
+| `get_sealed_alias` | `GET /sealed/aliases/{productId}` | Integer `productId` (1–2,147,483,647) |
 | `list_sealed_transactions` | `GET /sealed/transactions` | Optional `cursor`, `limit` (1–100), `language`, `productId`, `type` (`buy`, `sell`, `exchange`), `includeVoided`, `voided` |
 | `get_sealed_transaction` | `GET /sealed/transactions/{id}` | Transaction UUID `id` |
 | `list_binders` | `GET /binders` | Optional `q` (max 120 chars), `cursor`, `limit` (1–100) |
@@ -136,7 +136,7 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `rename_deck` | `PATCH /decks/{deckId}` | `deckId`, `name`; optional `expectedSnapshot` |
 | `delete_deck` | `DELETE /decks/{deckId}` | `deckId`, `confirm: true`; optional `expectedSnapshot` |
 | `set_deck_card_quantity` | `PUT /decks/{deckId}/cards/{cardId}` | `deckId`, `cardId`, `language`, absolute `quantity` (0–60); optional `expectedSnapshot` |
-| `set_sealed_alias` | `PUT /sealed/aliases/{productId}` | Positive integer `productId`, `alias` (max 512 chars; null or empty clears) |
+| `set_sealed_alias` | `PUT /sealed/aliases/{productId}` | Integer `productId` (1–2,147,483,647), `alias` (max 512 chars; null or empty clears) |
 | `create_sealed_transaction` | `POST /sealed/transactions` | Transaction draft, current account `expectedRevision`, and `idempotencyKey` (8–200 characters) |
 | `update_sealed_transaction` | `PATCH /sealed/transactions/{id}` | Transaction UUID `id`, current transaction `revision`, current account `expectedRevision`, and replacement transaction draft |
 | `void_sealed_transaction` | `POST /sealed/transactions/{id}/void` | Transaction UUID `id`, current transaction `revision`, and current account `expectedRevision` |
