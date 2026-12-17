@@ -162,7 +162,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
   server.registerTool(
     'get_card',
     {
-      description: 'Read card metadata and this Lunidex account’s holdings for one card.',
+      description: 'Read metadata and holdings for a card in your collection. If the card is not owned, use search_card_catalogue for basic catalogue metadata instead.',
       inputSchema: z
         .object({ cardId: cardIdSchema, language: languageSchema.optional() })
         .strict(),
@@ -310,7 +310,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     'update_sealed_transaction',
     {
       description:
-        'Replace a sealed transaction draft. Requires a read_write API key, the transaction UUID, its current revision, and the latest account expectedRevision.',
+        'Replace a sealed transaction draft. Requires a read_write API key, the transaction UUID, its current revision, and the latest account expectedRevision. Read the existing draft first and include any details to keep (including platform, counterparty, storage and notes). An empty string clears a text field.',
       inputSchema: sealedTransactionDraftSchema
         .extend({
           id: transactionIdSchema,
@@ -651,7 +651,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     'search_card_catalogue',
     {
       description:
-        'Find a card ID in the Lunidex catalogue whether or not you own the card. Search by card name, number, ID or setId. Results use the requested language (default en) without cross-language fallback.',
+        'Find a card ID and basic metadata in the Lunidex catalogue whether or not you own the card. Search by card name, number, ID or setId. Results use the requested language (default en) without cross-language fallback.',
       annotations: { readOnlyHint: true },
       inputSchema: z
         .object({
@@ -829,5 +829,26 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
       const { binderId, ...body } = input;
       return api.delete(`binders/${encodeURIComponent(binderId as string)}`, body);
     }),
+  );
+
+  server.registerTool(
+    'get_sealed_alias',
+    {
+      description: 'Read your private display name for a sealed product; null means the catalogue name is used.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z.object({ productId: productIdSchema }).strict(),
+    },
+    readTool(api, (input) => `sealed/aliases/${String(input.productId)}`),
+  );
+
+  server.registerTool(
+    'set_sealed_alias',
+    {
+      description:
+        'Set your private display name for a sealed product without changing its holdings or transactions. Pass null or an empty string to restore the catalogue name. Requires a read_write key.',
+      annotations: { idempotentHint: true, destructiveHint: true },
+      inputSchema: z.object({ productId: productIdSchema, alias: z.string().trim().max(512).nullable() }).strict(),
+    },
+    writeTool(api, (input) => api.put(`sealed/aliases/${String(input.productId)}`, { alias: input.alias })),
   );
 }

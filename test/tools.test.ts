@@ -29,7 +29,7 @@ function textContent(result: { content: Array<{ type: string; text?: string }> }
   return item.text;
 }
 
-test('registers all 36 read and write tools including binder tools', async () => {
+test('registers all 38 read and write tools including binder tools', async () => {
   const api = new LunidexApiClient({});
   const session = await connectInMemory(api);
   try {
@@ -73,6 +73,8 @@ test('registers all 36 read and write tools including binder tools', async () =>
         'delete_deck',
         'set_deck_card_quantity',
         'delete_binder',
+        'get_sealed_alias',
+        'set_sealed_alias',
       ],
     );
   } finally {
@@ -936,6 +938,9 @@ test('maps card search, notes, wishlist and deck tools to the approved account r
       { name: 'delete_deck', arguments: { deckId, confirm: true, expectedSnapshot } },
       { name: 'set_deck_card_quantity', arguments: { deckId, cardId, language: 'fr', quantity: 0, expectedSnapshot } },
       { name: 'delete_binder', arguments: { binderId, confirm: true, expectedSnapshot } },
+      { name: 'get_sealed_alias', arguments: { productId: 895551 } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: 'ETB cadeau' } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: null } },
     ];
     for (const call of calls) {
       const result = await session.client.callTool(call);
@@ -969,6 +974,9 @@ test('maps card search, notes, wishlist and deck tools to the approved account r
         query: {},
         body: { confirm: true, expectedSnapshot },
       },
+      { method: 'GET', path: '/api/v1/sealed/aliases/895551', query: {}, body: undefined },
+      { method: 'PUT', path: '/api/v1/sealed/aliases/895551', query: {}, body: { alias: 'ETB cadeau' } },
+      { method: 'PUT', path: '/api/v1/sealed/aliases/895551', query: {}, body: { alias: null } },
     ]);
 
     const invalidCalls: Array<{ name: string; arguments: Record<string, unknown> }> = [
@@ -979,6 +987,8 @@ test('maps card search, notes, wishlist and deck tools to the approved account r
       { name: 'delete_deck', arguments: { deckId } },
       { name: 'delete_deck', arguments: { deckId, confirm: false } },
       { name: 'delete_binder', arguments: { binderId, confirm: false } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551 } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: 'x'.repeat(513) } },
       { name: 'set_deck_card_quantity', arguments: { deckId, cardId, language: 'fr', quantity: 61 } },
       { name: 'get_deck', arguments: { deckId: 'invalid id' } },
     ];
