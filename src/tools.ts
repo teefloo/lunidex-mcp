@@ -6,6 +6,20 @@ const cursorSchema = z.string().optional();
 const languageSchema = z.string().min(1);
 const productIdSchema = z.number().int().safe().min(1);
 const cardIdSchema = z.string().min(1);
+const accountCardIdSchema = z.string().trim().max(128)
+  .regex(/^[a-z0-9][a-z0-9._:-]*-[a-z0-9][a-z0-9._:-]*$/i);
+const tcgLanguageSchema = z.enum([
+  'en', 'fr', 'es', 'it', 'pt', 'pt-br', 'pt-pt', 'de', 'nl', 'pl', 'ru',
+  'ja', 'ko', 'zh-tw', 'id', 'th', 'zh-cn',
+]);
+const accountListSchema = z.object({ cursor: cursorSchema, limit: z.number().int().min(1).max(100).optional() }).strict();
+const accountListQuery = (input: Record<string, unknown>): Query => ({
+  cursor: input.cursor as string | undefined,
+  limit: input.limit as number | undefined,
+});
+const deckIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
+const deckNameSchema = z.string().trim().min(1).max(120);
+const deckSnapshotSchema = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const binderIdSchema = z.uuid();
 const transactionIdSchema = z.uuid();
 const cardVariantSchema = z.enum(['unspecified', 'normal', 'reverse', 'holo']);
@@ -35,6 +49,10 @@ const sealedTransactionDraftSchema = z
     discountCents: safeNonNegativeIntegerSchema.optional(),
     paymentFeesCents: safeNonNegativeIntegerSchema.optional(),
     otherCostsCents: safeNonNegativeIntegerSchema.optional(),
+    platform: z.string().max(512).optional(),
+    counterparty: z.string().max(512).optional(),
+    storage: z.string().max(512).optional(),
+    notes: z.string().max(4000).optional(),
     selections: z.array(sealedLotSelectionSchema).max(1_000).optional(),
     exchangeGive: sealedExchangeGiveSchema.optional(),
     exchangeGives: z.array(sealedExchangeGiveSchema).min(1).max(100).optional(),
@@ -194,10 +212,14 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
   server.registerTool(
     'get_sealed_position',
     {
-      description: 'Read one sealed product position for this Lunidex account.',
-      inputSchema: z.object({ productId: productIdSchema }).strict(),
+      description: 'Read one sealed product position for this Lunidex account. Use includeLots to look up remaining lot IDs for manual sell or exchange allocation.',
+      inputSchema: z.object({ productId: productIdSchema, includeLots: z.boolean().optional() }).strict(),
     },
-    readTool(api, (input) => `sealed/positions/${String(input.productId)}`),
+    readTool(
+      api,
+      (input) => `sealed/positions/${String(input.productId)}`,
+      (input) => ({ includeLots: input.includeLots as boolean | undefined }),
+    ),
   );
 
   server.registerTool(
@@ -622,6 +644,190 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     writeTool(api, (input) => {
       const { binderId, ...body } = input;
       return api.put(`binders/${encodeURIComponent(binderId as string)}/layout`, body);
+    }),
+  );
+
+  server.registerTool(
+    'search_card_catalogue',
+    {
+      description:
+        'Find a card ID in the Lunidex catalogue whether or not you own the card. Search by card name, number, ID or setId. Results use the requested language (default en) without cross-language fallback.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z
+        .object({
+          q: z.string().trim().min(1).max(150).optional(),
+          setId: z.string().trim().max(128).regex(/^[a-z0-9][a-z0-9._-]*$/i).optional(),
+          language: tcgLanguageSchema.optional(),
+          page: z.number().int().min(1).max(100).optional(),
+          limit: z.number().int().min(1).max(50).optional(),
+        })
+        .strict()
+        .refine(({ q, setId }) => q !== undefined || setId !== undefined, {
+          message: 'Provide q, setId, or both.',
+        }),
+    },
+    readTool(api, () => 'cards/catalogue', (input) => ({
+      q: input.q as string | undefined,
+      setId: input.setId as string | undefined,
+      language: input.language as string | undefined,
+      page: input.page as number | undefined,
+      limit: input.limit as number | undefined,
+    })),
+  );
+
+  server.registerTool(
+    'get_card_note',
+    {
+      description: 'Read your private note for a card and its owned or wishlist context.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z.object({ cardId: accountCardIdSchema }).strict(),
+    },
+    readTool(api, (input) => `cards/${encodeURIComponent(input.cardId as string)}/note`),
+  );
+
+  server.registerTool(
+    'set_card_note',
+    {
+      description:
+        'Set or clear your private note for a card without changing its holdings. An empty note clears it. Requires a read_write key. Optionally choose an owned or wishlist context.',
+      annotations: { idempotentHint: true, destructiveHint: true },
+      inputSchema: z
+        .object({
+          cardId: accountCardIdSchema,
+          note: z.string().max(4000),
+          state: z.enum(['owned', 'wishlist']).optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { cardId, ...body } = input;
+      return api.put(`cards/${encodeURIComponent(cardId as string)}/note`, body);
+    }),
+  );
+
+  server.registerTool(
+    'list_wishlist',
+    {
+      description: 'List card IDs on your private wishlist, with optional pagination.',
+      annotations: { readOnlyHint: true },
+      inputSchema: accountListSchema,
+    },
+    readTool(api, () => 'wishlist', accountListQuery),
+  );
+
+  server.registerTool(
+    'set_wishlist_card',
+    {
+      description:
+        'Add or remove one card from your wishlist without affecting your holdings. Set present to true to add or false to remove. Requires a read_write key.',
+      annotations: { idempotentHint: true, destructiveHint: true },
+      inputSchema: z.object({ cardId: accountCardIdSchema, present: z.boolean() }).strict(),
+    },
+    writeTool(api, (input) =>
+      api.put(`wishlist/${encodeURIComponent(input.cardId as string)}`, { present: input.present }),
+    ),
+  );
+
+  server.registerTool(
+    'list_decks',
+    {
+      description: 'List your saved TCG decks, including deck IDs and their cards, with optional pagination.',
+      annotations: { readOnlyHint: true },
+      inputSchema: accountListSchema,
+    },
+    readTool(api, () => 'decks', accountListQuery),
+  );
+
+  server.registerTool(
+    'get_deck',
+    {
+      description: 'Read one of your saved TCG decks and its current snapshot. Pass the snapshot to subsequent deck writes to reject changes against an older version.',
+      annotations: { readOnlyHint: true },
+      inputSchema: z.object({ deckId: deckIdSchema }).strict(),
+    },
+    readTool(api, (input) => `decks/${encodeURIComponent(input.deckId as string)}`),
+  );
+
+  server.registerTool(
+    'create_deck',
+    {
+      description: 'Create an empty TCG deck in your account. Requires a read_write key.',
+      annotations: { destructiveHint: false },
+      inputSchema: z.object({ name: deckNameSchema }).strict(),
+    },
+    writeTool(api, (input) => api.post('decks', input)),
+  );
+
+  server.registerTool(
+    'rename_deck',
+    {
+      description: 'Rename one of your TCG decks. Requires a read_write key. Prefer expectedSnapshot from get_deck.',
+      annotations: { idempotentHint: true, destructiveHint: true },
+      inputSchema: z
+        .object({ deckId: deckIdSchema, name: deckNameSchema, expectedSnapshot: deckSnapshotSchema })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { deckId, ...body } = input;
+      return api.patch(`decks/${encodeURIComponent(deckId as string)}`, body);
+    }),
+  );
+
+  server.registerTool(
+    'delete_deck',
+    {
+      description:
+        'Permanently delete one of your saved TCG decks, not the cards in your collection. Requires a read_write key and explicit user confirmation before passing confirm: true. Prefer expectedSnapshot from get_deck.',
+      annotations: { destructiveHint: true },
+      inputSchema: z
+        .object({ deckId: deckIdSchema, confirm: z.literal(true), expectedSnapshot: deckSnapshotSchema })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { deckId, ...body } = input;
+      return api.delete(`decks/${encodeURIComponent(deckId as string)}`, body);
+    }),
+  );
+
+  server.registerTool(
+    'set_deck_card_quantity',
+    {
+      description:
+        'Set an absolute card quantity in one of your TCG decks; use 0 to remove it from the deck only. Requires a read_write key. Lunidex enforces the deck capacity and per-card limits. Prefer expectedSnapshot from get_deck.',
+      annotations: { idempotentHint: true, destructiveHint: true },
+      inputSchema: z
+        .object({
+          deckId: deckIdSchema,
+          cardId: accountCardIdSchema,
+          language: tcgLanguageSchema,
+          quantity: z.number().int().min(0).max(60),
+          expectedSnapshot: deckSnapshotSchema,
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { deckId, cardId, ...body } = input;
+      return api.put(`decks/${encodeURIComponent(deckId as string)}/cards/${encodeURIComponent(cardId as string)}`, body);
+    }),
+  );
+
+  server.registerTool(
+    'delete_binder',
+    {
+      description:
+        'Permanently delete one of your binders and its layout, not the cards in your collection. Requires a read_write key and explicit user confirmation before passing confirm: true. Prefer expectedSnapshot from get_binder.',
+      annotations: { destructiveHint: true },
+      inputSchema: z
+        .object({
+          binderId: binderIdSchema,
+          confirm: z.literal(true),
+          expectedSnapshot: z.string().min(1).max(128).optional(),
+        })
+        .strict(),
+    },
+    writeTool(api, (input) => {
+      const { binderId, ...body } = input;
+      return api.delete(`binders/${encodeURIComponent(binderId as string)}`, body);
     }),
   );
 }

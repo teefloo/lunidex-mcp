@@ -4,8 +4,9 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that l
 
 ## Features
 
-- Read account details, card holdings, binders, sealed product positions, and transactions.
-- Set card quantities, manage binders and their cards, and create, update, or void sealed product transactions.
+- Read account details; find cards even if you do not own them; read your holdings, notes, wishlist, decks, and binders.
+- Set card quantities and notes, add or remove wishlist entries, manage decks and binders, and create, update, or void sealed transactions.
+- Find remaining sealed lots for manual allocation and record store, counterparty, storage, and notes on transactions.
 - Read the public Lunidex OpenAPI document through the `lunidex://api/openapi` resource.
 - In stdio mode, keep the API key in the MCP host's server environment; in HTTP mode, each caller supplies their own key in the Authorization header.
 - Redact API keys from successful tool results, upstream error messages, and server output.
@@ -107,9 +108,14 @@ Successful calls return the Lunidex JSON response envelope as text. Structured u
 | `get_summary` | `GET /summary` | None |
 | `list_cards` | `GET /cards` | Optional `cursor`, `limit` (1–100), `language`, `set` |
 | `get_card` | `GET /cards/{cardId}` | `cardId`; optional `language` |
+| `search_card_catalogue` | `GET /cards/catalogue` | `q` (max 150 chars) and/or `setId`; optional `language` (default `en`), `page` (1–100), `limit` (1–50) |
+| `get_card_note` | `GET /cards/{cardId}/note` | `cardId` |
+| `list_wishlist` | `GET /wishlist` | Optional `cursor`, `limit` (1–100) |
+| `list_decks` | `GET /decks` | Optional `cursor`, `limit` (1–100) |
+| `get_deck` | `GET /decks/{deckId}` | `deckId` |
 | `search_sealed_catalogue` | `GET /sealed/catalogue` | Optional `q` (up to 150 Unicode code points), `cursor` |
 | `list_sealed_positions` | `GET /sealed/positions` | Optional `cursor`, `limit` (1–100), `language` (`unknown`, `en`, `fr`, `es`, `de`, `it`, `ja`), `productId` |
-| `get_sealed_position` | `GET /sealed/positions/{productId}` | Positive integer `productId` |
+| `get_sealed_position` | `GET /sealed/positions/{productId}` | Positive integer `productId`; optional `includeLots` (boolean) |
 | `list_sealed_transactions` | `GET /sealed/transactions` | Optional `cursor`, `limit` (1–100), `language`, `productId`, `type` (`buy`, `sell`, `exchange`), `includeVoided`, `voided` |
 | `get_sealed_transaction` | `GET /sealed/transactions/{id}` | Transaction UUID `id` |
 | `list_binders` | `GET /binders` | Optional `q` (max 120 chars), `cursor`, `limit` (1–100) |
@@ -123,11 +129,18 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | Tool | API route | Inputs |
 | --- | --- | --- |
 | `set_card_quantity` | `PUT /cards/{cardId}` | `cardId`, `language`, `variant` (`unspecified`, `normal`, `reverse`, `holo`), absolute `quantity` (0–10,000) |
+| `set_card_note` | `PUT /cards/{cardId}/note` | `cardId`, `note` (max 4000 chars, empty clears); optional `state` (`owned` or `wishlist`) |
+| `set_wishlist_card` | `PUT /wishlist/{cardId}` | `cardId`, `present` (boolean) |
+| `create_deck` | `POST /decks` | `name` (1–120 trimmed chars) |
+| `rename_deck` | `PATCH /decks/{deckId}` | `deckId`, `name`; optional `expectedSnapshot` |
+| `delete_deck` | `DELETE /decks/{deckId}` | `deckId`, `confirm: true`; optional `expectedSnapshot` |
+| `set_deck_card_quantity` | `PUT /decks/{deckId}/cards/{cardId}` | `deckId`, `cardId`, `language`, absolute `quantity` (0–60); optional `expectedSnapshot` |
 | `create_sealed_transaction` | `POST /sealed/transactions` | Transaction draft, current account `expectedRevision`, and `idempotencyKey` (8–200 characters) |
 | `update_sealed_transaction` | `PATCH /sealed/transactions/{id}` | Transaction UUID `id`, current transaction `revision`, current account `expectedRevision`, and replacement transaction draft |
 | `void_sealed_transaction` | `POST /sealed/transactions/{id}/void` | Transaction UUID `id`, current transaction `revision`, and current account `expectedRevision` |
 | `create_binder` | `POST /binders` | `name` (1–120 trimmed chars); optional `description` (max 2000 chars) |
 | `rename_binder` | `PATCH /binders/{binderId}` | Binder UUID `binderId`, and at least one of `name` (1–120 trimmed chars) or `description` (max 2000 chars) |
+| `delete_binder` | `DELETE /binders/{binderId}` | Binder UUID `binderId`, `confirm: true`; optional `expectedSnapshot` |
 | `add_cards_to_binder` | `POST /binders/{binderId}/cards` | Binder UUID `binderId`, `cards` (1–100 items with `cardId`, `language`, optional `variant` and `quantity` 0–9999); optional `onDuplicate` (`increment`, `set`, `skip`), `syncCollection` |
 | `set_binder_card_quantity` | `PUT /binders/{binderId}/cards/{cardId}` | Binder UUID `binderId`, `cardId`, `language`, `quantity` (0–9999); optional `variant`, `syncCollection` |
 | `move_binder_cards` | `POST /binders/{sourceBinderId}/cards/move` | Distinct UUIDs `sourceBinderId` and `targetBinderId`, `cards` (1–100 items with `cardId`, `language`, optional `quantity` 1–9999) |
@@ -135,7 +148,7 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `move_binder_card` | `POST /binders/{binderId}/layout/move` | Binder UUID `binderId`, `cardId`, `language`, `targetPage` (≥ 1), `targetSlot` (1–16); optional `copyIndex` (0–9998), `mode` (`insert`, `swap`), `expectedSnapshot` |
 | `set_binder_layout` | `PUT /binders/{binderId}/layout` | Binder UUID `binderId`, at least one of `gridPreset` (`2x2`, `3x3`, `4x3`, `4x4`) or `cardOrder` (up to 10,000 items with `cardId`, `language`, optional `copyIndex`, `copyCount`); optional `expectedSnapshot` |
 
-Transaction drafts include `kind` (`buy`, `sell`, `exchange`), `cardmarketProductId`, `language`, `date`, and `quantity`. Optional fields include unit price, fees, shipping, discounts, payment fees, other costs, exchange details, and allocation method (`fifo` or `manual`). Amounts are in cents. The server validates tool inputs; Lunidex applies its own permission checks, business rules, and rate limits.
+Transaction drafts include `kind` (`buy`, `sell`, `exchange`), `cardmarketProductId`, `language`, `date`, and `quantity`. Optional fields include unit price, fees, shipping, discounts, payment fees, other costs, `platform`, `counterparty`, `storage` (max 512 chars each), `notes` (max 4000 chars), exchange details, and allocation method (`fifo` or `manual`). For example, send `platform: "Oniris"` when recording a purchase in that store. When replacing a transaction, read it first and carry over any details you want to retain. Provide an empty string to clear a text field. Amounts are in cents. The server validates tool inputs; Lunidex applies its own permission checks, business rules, and rate limits.
 
 For new exchanges, use `exchangeGives` to record every outgoing product in the same transaction. Each leg carries its own product ID, language, quantity, and optional manual lot selections. The older `exchangeGive` object remains accepted for single-product exchanges, including transaction-level `selections` for legacy manual allocation. Do not mix transaction-level selections with `exchangeGives`.
 
@@ -157,9 +170,15 @@ For new exchanges, use `exchangeGives` to record every outgoing product in the s
 }
 ```
 
-In manual mode, add `selections: [{ "lotId": "…", "quantity": 1 }]` to each `exchangeGives` entry. Reads return all outgoing legs with their allocated lot IDs and costs. One idempotency key and expected revision cover the complete exchange.
+Get the remaining lot IDs with `get_sealed_position` and `includeLots: true`. In manual mode, add `selections: [{ "lotId": "…", "quantity": 1 }]` to each `exchangeGives` entry. Reads return all outgoing legs with their allocated lot IDs and costs. One idempotency key and expected revision cover the complete exchange.
 
-`set_card_quantity` sets an absolute quantity; `0` removes that holding. Reuse the same idempotency key when retrying the same transaction creation. Update and void calls use revisions so the API can reject stale changes. The server does not expose a delete operation, and it does not automatically retry writes.
+`set_card_quantity` sets an absolute quantity; `0` removes that holding. If you only know a card's printed name or number, use `search_card_catalogue` in the matching language first, then inspect the chosen card ID and its holdings. Card notes, the wishlist, and saved decks do not adjust collection quantities.
+
+Before deleting a deck or binder, identify it and obtain the user's explicit confirmation. Pass the current snapshot from `get_deck` or `get_binder` for optimistic concurrency. A deletion removes only the selected deck or binder, not its card holdings in the collection.
+
+Reuse the same idempotency key when retrying the same transaction creation. Update and void calls use revisions so the API can reject stale changes. A sealed correction uses update or void, not hard deletion. The MCP server does not automatically retry writes.
+
+The new tools and fields depend on the corresponding Lunidex API release. Deploy and verify that API first, then the MCP server, then resync or reconnect the Composio toolkit. No shared server key, broader permission, or generic API-call tool is needed. This covers TCG accounts; account credentials, administrative actions, and other game modules are not exposed.
 
 ## OpenAPI resource
 
