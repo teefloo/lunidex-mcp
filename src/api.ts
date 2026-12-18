@@ -171,8 +171,12 @@ export class LunidexApiClient {
     return this.request('PATCH', path, body);
   }
 
+  async delete(path: string, body: unknown): Promise<unknown> {
+    return this.request('DELETE', path, body);
+  }
+
   private async request(
-    method: 'GET' | 'PUT' | 'POST' | 'PATCH',
+    method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
     query: Query = {},

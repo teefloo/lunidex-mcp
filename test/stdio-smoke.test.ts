@@ -93,7 +93,7 @@ test('starts the stdio server and lists/calls tools and a public resource agains
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 24);
+    assert.equal(tools.length, 38);
     assert.ok(tools.some((tool) => tool.name === 'get_me'));
     assert.ok(tools.some((tool) => tool.name === 'get_sealed_transaction'));
     assert.ok(tools.some((tool) => tool.name === 'set_card_quantity'));

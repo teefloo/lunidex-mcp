@@ -29,7 +29,7 @@ function textContent(result: { content: Array<{ type: string; text?: string }> }
   return item.text;
 }
 
-test('registers all 24 read and write tools including binder tools', async () => {
+test('registers all 38 read and write tools including binder tools', async () => {
   const api = new LunidexApiClient({});
   const session = await connectInMemory(api);
   try {
@@ -61,6 +61,20 @@ test('registers all 24 read and write tools including binder tools', async () =>
         'get_binder_layout',
         'move_binder_card',
         'set_binder_layout',
+        'search_card_catalogue',
+        'get_card_note',
+        'set_card_note',
+        'list_wishlist',
+        'set_wishlist_card',
+        'list_decks',
+        'get_deck',
+        'create_deck',
+        'rename_deck',
+        'delete_deck',
+        'set_deck_card_quantity',
+        'delete_binder',
+        'get_sealed_alias',
+        'set_sealed_alias',
       ],
     );
   } finally {
@@ -99,7 +113,7 @@ test('maps every read-only MCP tool to its verified Lunidex API route and query'
         name: 'list_sealed_positions',
         arguments: { cursor: 'positions-next', limit: 8, language: 'ja', productId: 12345 },
       },
-      { name: 'get_sealed_position', arguments: { productId: 12345 } },
+      { name: 'get_sealed_position', arguments: { productId: 12345, includeLots: true } },
       {
         name: 'list_sealed_transactions',
         arguments: {
@@ -139,7 +153,7 @@ test('maps every read-only MCP tool to its verified Lunidex API route and query'
         pathname: '/api/v1/sealed/positions',
         query: { cursor: 'positions-next', limit: '8', language: 'ja', productId: '12345' },
       },
-      { pathname: '/api/v1/sealed/positions/12345', query: {} },
+      { pathname: '/api/v1/sealed/positions/12345', query: { includeLots: 'true' } },
       {
         pathname: '/api/v1/sealed/transactions',
         query: {
@@ -197,6 +211,10 @@ test('maps write tools to the verified Lunidex routes and optimistic revision fi
     date: '2026-09-28',
     quantity: 1,
     unitPriceCents: 2500,
+    platform: 'Les Trésors d’Idunn',
+    counterparty: 'Boutique locale',
+    storage: 'Armoire 1',
+    notes: 'Scellé, facture conservée.',
   };
   try {
     const writes = [
@@ -270,6 +288,16 @@ test('maps write tools to the verified Lunidex routes and optimistic revision fi
         ...transactionDraft,
       },
     });
+    const metadataTooLong = await session.client.callTool({
+      name: 'create_sealed_transaction',
+      arguments: {
+        idempotencyKey: 'mcp-create-oversized-metadata',
+        expectedRevision: 3,
+        ...transactionDraft,
+        storage: 'x'.repeat(513),
+      },
+    });
+    assert.equal(metadataTooLong.isError, true);
     const missingUpdateRevision = await session.client.callTool({
       name: 'update_sealed_transaction',
       arguments: { id, revision: 0, expectedRevision: 4, ...transactionDraft },
@@ -863,6 +891,188 @@ test('surfaces upstream 403, 404, 409, and 422 errors on binder tools and redact
       assert.equal(text.includes('details'), false);
     }
     assert.equal(callIndex, 4);
+  } finally {
+    await session.close();
+  }
+});
+
+test('maps card search, notes, wishlist and deck tools to the approved account routes', async () => {
+  const requests: Array<{
+    method: string;
+    path: string;
+    query: Record<string, string>;
+    body: unknown;
+  }> = [];
+  const api = new LunidexApiClient(
+    {
+      LUNIDEX_API_KEY: 'local-account-test-key',
+      LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43126/api/v1',
+    },
+    async (input, init) => {
+      const url = new URL(String(input));
+      requests.push({
+        method: init?.method ?? '',
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams.entries()),
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    },
+  );
+  const session = await connectInMemory(api);
+  const cardId = 'mep-ME001';
+  const deckId = 'deck-test_1';
+  const binderId = '00000000-0000-4000-8000-000000000003';
+  const expectedSnapshot = 'a'.repeat(64);
+  try {
+    const calls = [
+      { name: 'search_card_catalogue', arguments: { q: 'Évoli', language: 'fr', setId: 'sv08.5', page: 2, limit: 10 } },
+      { name: 'get_card_note', arguments: { cardId } },
+      { name: 'set_card_note', arguments: { cardId, note: '', state: 'wishlist' } },
+      { name: 'list_wishlist', arguments: { cursor: 'wishlist-next', limit: 13 } },
+      { name: 'set_wishlist_card', arguments: { cardId, present: false } },
+      { name: 'list_decks', arguments: { cursor: 'deck-next', limit: 14 } },
+      { name: 'get_deck', arguments: { deckId } },
+      { name: 'create_deck', arguments: { name: ' Battles ' } },
+      { name: 'rename_deck', arguments: { deckId, name: 'Testing', expectedSnapshot } },
+      { name: 'delete_deck', arguments: { deckId, confirm: true, expectedSnapshot } },
+      { name: 'set_deck_card_quantity', arguments: { deckId, cardId, language: 'fr', quantity: 0, expectedSnapshot } },
+      { name: 'delete_binder', arguments: { binderId, confirm: true, expectedSnapshot } },
+      { name: 'get_sealed_alias', arguments: { productId: 895551 } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: 'ETB cadeau' } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: null } },
+    ];
+    for (const call of calls) {
+      const result = await session.client.callTool(call);
+      assert.equal(result.isError ?? false, false, call.name);
+    }
+    assert.deepEqual(requests, [
+      {
+        method: 'GET',
+        path: '/api/v1/cards/catalogue',
+        query: { q: 'Évoli', language: 'fr', setId: 'sv08.5', page: '2', limit: '10' },
+        body: undefined,
+      },
+      { method: 'GET', path: '/api/v1/cards/mep-ME001/note', query: {}, body: undefined },
+      { method: 'PUT', path: '/api/v1/cards/mep-ME001/note', query: {}, body: { note: '', state: 'wishlist' } },
+      { method: 'GET', path: '/api/v1/wishlist', query: { cursor: 'wishlist-next', limit: '13' }, body: undefined },
+      { method: 'PUT', path: '/api/v1/wishlist/mep-ME001', query: {}, body: { present: false } },
+      { method: 'GET', path: '/api/v1/decks', query: { cursor: 'deck-next', limit: '14' }, body: undefined },
+      { method: 'GET', path: '/api/v1/decks/deck-test_1', query: {}, body: undefined },
+      { method: 'POST', path: '/api/v1/decks', query: {}, body: { name: 'Battles' } },
+      { method: 'PATCH', path: '/api/v1/decks/deck-test_1', query: {}, body: { name: 'Testing', expectedSnapshot } },
+      { method: 'DELETE', path: '/api/v1/decks/deck-test_1', query: {}, body: { confirm: true, expectedSnapshot } },
+      {
+        method: 'PUT',
+        path: '/api/v1/decks/deck-test_1/cards/mep-ME001',
+        query: {},
+        body: { language: 'fr', quantity: 0, expectedSnapshot },
+      },
+      {
+        method: 'DELETE',
+        path: `/api/v1/binders/${binderId}`,
+        query: {},
+        body: { confirm: true, expectedSnapshot },
+      },
+      { method: 'GET', path: '/api/v1/sealed/aliases/895551', query: {}, body: undefined },
+      { method: 'PUT', path: '/api/v1/sealed/aliases/895551', query: {}, body: { alias: 'ETB cadeau' } },
+      { method: 'PUT', path: '/api/v1/sealed/aliases/895551', query: {}, body: { alias: null } },
+    ]);
+
+    const invalidCalls: Array<{ name: string; arguments: Record<string, unknown> }> = [
+      { name: 'search_card_catalogue', arguments: { q: 'Évoli', limit: 51 } },
+      { name: 'search_card_catalogue', arguments: { language: 'fr' } },
+      { name: 'set_card_note', arguments: { cardId, note: 42 } },
+      { name: 'set_wishlist_card', arguments: { cardId, present: 'false' } },
+      { name: 'delete_deck', arguments: { deckId } },
+      { name: 'delete_deck', arguments: { deckId, confirm: false } },
+      { name: 'delete_binder', arguments: { binderId, confirm: false } },
+      { name: 'get_sealed_alias', arguments: { productId: 2_147_483_648 } },
+      { name: 'set_sealed_alias', arguments: { productId: 2_147_483_648, alias: 'Too large' } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551 } },
+      { name: 'set_sealed_alias', arguments: { productId: 895551, alias: 'x'.repeat(513) } },
+      { name: 'set_deck_card_quantity', arguments: { deckId, cardId, language: 'fr', quantity: 61 } },
+      { name: 'get_deck', arguments: { deckId: 'invalid id' } },
+    ];
+    for (const call of invalidCalls) {
+      assert.equal((await session.client.callTool(call)).isError, true, call.name);
+    }
+    assert.equal(requests.length, calls.length, 'Rejected arguments do not reach Lunidex.');
+  } finally {
+    await session.close();
+  }
+});
+
+test('requires a fresh snapshot from the matching resource before dispatching either deletion', async () => {
+  const fresh = 'a'.repeat(64);
+  const stale = 'b'.repeat(64);
+  const targets = [
+    { idField: 'deckId', id: 'deck-test_1', kind: 'deck', route: 'decks', conflict: 'CONFLICT' },
+    { idField: 'binderId', id: '00000000-0000-4000-8000-000000000003', kind: 'binder', route: 'binders', conflict: 'STATE_CONFLICT' },
+  ];
+  const requests: Array<{ method: string | undefined; path: string; body?: Record<string, unknown> }> = [];
+  const api = new LunidexApiClient(
+    { LUNIDEX_API_KEY: 'deletion-test-key', LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43126/api/v1' },
+    async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const target = targets.find((entry) => path === `/api/v1/${entry.route}/${entry.id}`);
+      assert.ok(target);
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      requests.push({ method: init?.method, path, body });
+      if (init?.method === 'GET') {
+        const data = target.kind === 'deck'
+          ? { data: { deck: { id: target.id, name: 'Deck fixture' }, snapshot: fresh } }
+          : { data: { binder: { id: target.id, name: 'Binder fixture' } }, meta: { snapshot: fresh } };
+        return new Response(JSON.stringify(data));
+      }
+      assert.equal(init?.method, 'DELETE');
+      if (body?.expectedSnapshot !== fresh) {
+        return new Response(JSON.stringify({
+          error: { code: target.conflict, message: 'Read the updated resource before deleting.' },
+        }), { status: 409 });
+      }
+      return new Response(JSON.stringify({ data: { [target.idField]: target.id } }));
+    },
+  );
+  const session = await connectInMemory(api);
+  try {
+    const { tools } = await session.client.listTools();
+    for (const target of targets) {
+      const identifier = { [target.idField]: target.id };
+      const name = `delete_${target.kind}`;
+      assert.ok(tools.find((tool) => tool.name === name)?.inputSchema.required?.includes('expectedSnapshot'));
+      const path = `/api/v1/${target.route}/${target.id}`;
+      for (const args of [
+        { ...identifier, confirm: true },
+        { ...identifier, confirm: true, expectedSnapshot: '' },
+        { ...identifier, confirm: true, expectedSnapshot: ' ' },
+        { ...identifier, expectedSnapshot: fresh },
+      ]) {
+        const before = requests.length;
+        const rejected = await session.client.callTool({ name, arguments: args });
+        assert.equal(rejected.isError, true, name);
+        assert.equal(requests.length, before, `${name} must not dispatch invalid input`);
+      }
+
+      const before = requests.length;
+      const conflict = await session.client.callTool({
+        name, arguments: { ...identifier, confirm: true, expectedSnapshot: stale },
+      });
+      assert.equal(conflict.isError, true);
+      assert.equal(JSON.parse(textContent(conflict)).error.code, target.conflict);
+      assert.equal(requests.length, before + 1, 'The stale deletion must not be retried.');
+
+      const read = await session.client.callTool({ name: `get_${target.kind}`, arguments: identifier });
+      const view = JSON.parse(textContent(read));
+      const expectedSnapshot = target.kind === 'deck' ? view.data.snapshot : view.meta.snapshot;
+      assert.equal(expectedSnapshot, fresh);
+      const success = await session.client.callTool({ name, arguments: { ...identifier, confirm: true, expectedSnapshot } });
+      assert.equal(success.isError ?? false, false);
+      assert.deepEqual(requests.slice(-2), [
+        { method: 'GET', path, body: undefined },
+        { method: 'DELETE', path, body: { confirm: true, expectedSnapshot: fresh } },
+      ]);
+    }
   } finally {
     await session.close();
   }

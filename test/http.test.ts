@@ -172,6 +172,17 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
       return;
     }
 
+    if (path === '/api/v1/wishlist/base1-001' && request.method === 'PUT') {
+      if (authorization === `Bearer ${userAlphaKey}`) {
+        response.writeHead(200);
+        response.end(JSON.stringify({ data: { owner: 'alpha', present: true } }));
+      } else {
+        response.writeHead(403);
+        response.end(JSON.stringify({ error: { code: 'INSUFFICIENT_PERMISSION', message: 'A write key is required.' } }));
+      }
+      return;
+    }
+
     if (path === '/api/v1/openapi.json' && request.method === 'GET') {
       response.writeHead(200);
       response.end(JSON.stringify({ openapi: '3.1.0', 'x-fixture-secret': userAlphaKey }));
@@ -317,8 +328,8 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
       alpha.listTools(),
       beta.listTools(),
     ]);
-    assert.equal(alphaTools.length, 24);
-    assert.equal(betaTools.length, 24);
+    assert.equal(alphaTools.length, 38);
+    assert.equal(betaTools.length, 38);
     assert.equal(countMeRequests(userAlphaKey), alphaMeRequestsBeforeList + 1);
     assert.equal(countMeRequests(userBetaKey), betaMeRequestsBeforeList + 1);
 
@@ -370,6 +381,21 @@ test('serves authenticated, isolated Streamable HTTP requests and rejects invali
     assert.equal(echoed.isError ?? false, false);
     assert.match(echoedText, /Bearer \[redacted\]/);
     assert.equal(echoedText.includes(userAlphaKey), false);
+
+    const wishlistWrite = { name: 'set_wishlist_card', arguments: { cardId: 'base1-001', present: true } };
+    const [acceptedWrite, rejectedWrite] = await Promise.all([
+      alpha.callTool(wishlistWrite),
+      beta.callTool(wishlistWrite),
+    ]);
+    assert.equal(acceptedWrite.isError ?? false, false);
+    assert.equal(JSON.parse(textContent(acceptedWrite)).data.owner, 'alpha');
+    assert.equal(rejectedWrite.isError, true);
+    assert.match(textContent(rejectedWrite), /INSUFFICIENT_PERMISSION/);
+    assert.deepEqual(
+      apiRequests.filter((request) => request.path === '/api/v1/wishlist/base1-001')
+        .map((request) => request.authorization).sort(),
+      [`Bearer ${userAlphaKey}`, `Bearer ${userBetaKey}`].sort(),
+    );
 
     const openApi = await alpha.readResource({ uri: 'lunidex://api/openapi' });
     const openApiText = openApi.contents[0];
