@@ -134,7 +134,7 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `set_wishlist_card` | `PUT /wishlist/{cardId}` | `cardId`, `present` (boolean) |
 | `create_deck` | `POST /decks` | `name` (1–120 trimmed chars) |
 | `rename_deck` | `PATCH /decks/{deckId}` | `deckId`, `name`; optional `expectedSnapshot` |
-| `delete_deck` | `DELETE /decks/{deckId}` | `deckId`, `confirm: true`; optional `expectedSnapshot` |
+| `delete_deck` | `DELETE /decks/{deckId}` | `deckId`, `confirm: true`, `expectedSnapshot` from `get_deck` |
 | `set_deck_card_quantity` | `PUT /decks/{deckId}/cards/{cardId}` | `deckId`, `cardId`, `language`, absolute `quantity` (0–60); optional `expectedSnapshot` |
 | `set_sealed_alias` | `PUT /sealed/aliases/{productId}` | Integer `productId` (1–2,147,483,647), `alias` (max 512 chars; null or empty clears) |
 | `create_sealed_transaction` | `POST /sealed/transactions` | Transaction draft, current account `expectedRevision`, and `idempotencyKey` (8–200 characters) |
@@ -142,7 +142,7 @@ Opaque cursors are passed through unchanged; pagination behavior follows the Lun
 | `void_sealed_transaction` | `POST /sealed/transactions/{id}/void` | Transaction UUID `id`, current transaction `revision`, and current account `expectedRevision` |
 | `create_binder` | `POST /binders` | `name` (1–120 trimmed chars); optional `description` (max 2000 chars) |
 | `rename_binder` | `PATCH /binders/{binderId}` | Binder UUID `binderId`, and at least one of `name` (1–120 trimmed chars) or `description` (max 2000 chars) |
-| `delete_binder` | `DELETE /binders/{binderId}` | Binder UUID `binderId`, `confirm: true`; optional `expectedSnapshot` |
+| `delete_binder` | `DELETE /binders/{binderId}` | Binder UUID `binderId`, `confirm: true`, `expectedSnapshot` from `get_binder` |
 | `add_cards_to_binder` | `POST /binders/{binderId}/cards` | Binder UUID `binderId`, `cards` (1–100 items with `cardId`, `language`, optional `variant` and `quantity` 0–9999); optional `onDuplicate` (`increment`, `set`, `skip`), `syncCollection` |
 | `set_binder_card_quantity` | `PUT /binders/{binderId}/cards/{cardId}` | Binder UUID `binderId`, `cardId`, `language`, `quantity` (0–9999); optional `variant`, `syncCollection` |
 | `move_binder_cards` | `POST /binders/{sourceBinderId}/cards/move` | Distinct UUIDs `sourceBinderId` and `targetBinderId`, `cards` (1–100 items with `cardId`, `language`, optional `quantity` 1–9999) |
@@ -176,7 +176,7 @@ Get the remaining lot IDs with `get_sealed_position` and `includeLots: true`. In
 
 `set_card_quantity` sets an absolute quantity; `0` removes that holding. If you only know a card's printed name or number, use `search_card_catalogue` in the matching language first, then inspect holdings for an owned card with `get_card`. Use the catalogue results directly for basic metadata of cards you do not own. Card notes, the wishlist, and saved decks do not adjust collection quantities.
 
-Before deleting a deck or binder, identify it and obtain the user's explicit confirmation. Pass the current snapshot from `get_deck` or `get_binder` for optimistic concurrency. A deletion removes only the selected deck or binder, not its card holdings in the collection.
+Before deleting a deck or binder, read that exact resource and obtain the user's explicit confirmation. Pass the fresh `data.snapshot` from `get_deck` or `meta.snapshot` from `get_binder` as the required `expectedSnapshot`. If Lunidex reports a conflict, read the resource again and reconfirm before retrying. Deleting a deck or binder leaves its cards in the collection.
 
 Reuse the same idempotency key when retrying the same transaction creation. Update and void calls use revisions so the API can reject stale changes. A sealed correction uses update or void, not hard deletion. The MCP server does not automatically retry writes.
 

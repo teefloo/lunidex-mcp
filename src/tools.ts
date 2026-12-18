@@ -20,7 +20,7 @@ const accountListQuery = (input: Record<string, unknown>): Query => ({
 });
 const deckIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 const deckNameSchema = z.string().trim().min(1).max(120);
-const deckSnapshotSchema = z.string().regex(/^[a-f0-9]{64}$/).optional();
+const deckSnapshotSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const binderIdSchema = z.uuid();
 const transactionIdSchema = z.uuid();
 const cardVariantSchema = z.enum(['unspecified', 'normal', 'reverse', 'holo']);
@@ -765,7 +765,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
       description: 'Rename one of your TCG decks. Requires a read_write key. Prefer expectedSnapshot from get_deck.',
       annotations: { idempotentHint: true, destructiveHint: true },
       inputSchema: z
-        .object({ deckId: deckIdSchema, name: deckNameSchema, expectedSnapshot: deckSnapshotSchema })
+        .object({ deckId: deckIdSchema, name: deckNameSchema, expectedSnapshot: deckSnapshotSchema.optional() })
         .strict(),
     },
     writeTool(api, (input) => {
@@ -778,7 +778,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     'delete_deck',
     {
       description:
-        'Permanently delete one of your saved TCG decks, not the cards in your collection. Requires a read_write key and explicit user confirmation before passing confirm: true. Prefer expectedSnapshot from get_deck.',
+        'Permanently delete one saved TCG deck, not its cards in your collection. Read this exact deck with get_deck and pass the fresh data.snapshot as expectedSnapshot. Requires a read_write key and explicit user confirmation before passing confirm: true. If the deck changed, read it again and reconfirm before retrying.',
       annotations: { destructiveHint: true },
       inputSchema: z
         .object({ deckId: deckIdSchema, confirm: z.literal(true), expectedSnapshot: deckSnapshotSchema })
@@ -802,7 +802,7 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
           cardId: accountCardIdSchema,
           language: tcgLanguageSchema,
           quantity: z.number().int().min(0).max(60),
-          expectedSnapshot: deckSnapshotSchema,
+          expectedSnapshot: deckSnapshotSchema.optional(),
         })
         .strict(),
     },
@@ -816,13 +816,13 @@ export function registerLunidexTools(server: McpServer, api = new LunidexApiClie
     'delete_binder',
     {
       description:
-        'Permanently delete one of your binders and its layout, not the cards in your collection. Requires a read_write key and explicit user confirmation before passing confirm: true. Prefer expectedSnapshot from get_binder.',
+        'Permanently delete one binder and its layout, not its cards in your collection. Read this exact binder with get_binder and pass the fresh meta.snapshot as expectedSnapshot. Requires a read_write key and explicit user confirmation before passing confirm: true. If the binder changed, read it again and reconfirm before retrying.',
       annotations: { destructiveHint: true },
       inputSchema: z
         .object({
           binderId: binderIdSchema,
           confirm: z.literal(true),
-          expectedSnapshot: z.string().min(1).max(128).optional(),
+          expectedSnapshot: z.string().trim().min(1).max(128),
         })
         .strict(),
     },

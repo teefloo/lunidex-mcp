@@ -1002,3 +1002,78 @@ test('maps card search, notes, wishlist and deck tools to the approved account r
     await session.close();
   }
 });
+
+test('requires a fresh snapshot from the matching resource before dispatching either deletion', async () => {
+  const fresh = 'a'.repeat(64);
+  const stale = 'b'.repeat(64);
+  const targets = [
+    { idField: 'deckId', id: 'deck-test_1', kind: 'deck', route: 'decks', conflict: 'CONFLICT' },
+    { idField: 'binderId', id: '00000000-0000-4000-8000-000000000003', kind: 'binder', route: 'binders', conflict: 'STATE_CONFLICT' },
+  ];
+  const requests: Array<{ method: string | undefined; path: string; body?: Record<string, unknown> }> = [];
+  const api = new LunidexApiClient(
+    { LUNIDEX_API_KEY: 'deletion-test-key', LUNIDEX_API_BASE_URL: 'http://127.0.0.1:43126/api/v1' },
+    async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const target = targets.find((entry) => path === `/api/v1/${entry.route}/${entry.id}`);
+      assert.ok(target);
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      requests.push({ method: init?.method, path, body });
+      if (init?.method === 'GET') {
+        const data = target.kind === 'deck'
+          ? { data: { deck: { id: target.id, name: 'Deck fixture' }, snapshot: fresh } }
+          : { data: { binder: { id: target.id, name: 'Binder fixture' } }, meta: { snapshot: fresh } };
+        return new Response(JSON.stringify(data));
+      }
+      assert.equal(init?.method, 'DELETE');
+      if (body?.expectedSnapshot !== fresh) {
+        return new Response(JSON.stringify({
+          error: { code: target.conflict, message: 'Read the updated resource before deleting.' },
+        }), { status: 409 });
+      }
+      return new Response(JSON.stringify({ data: { [target.idField]: target.id } }));
+    },
+  );
+  const session = await connectInMemory(api);
+  try {
+    const { tools } = await session.client.listTools();
+    for (const target of targets) {
+      const identifier = { [target.idField]: target.id };
+      const name = `delete_${target.kind}`;
+      assert.ok(tools.find((tool) => tool.name === name)?.inputSchema.required?.includes('expectedSnapshot'));
+      const path = `/api/v1/${target.route}/${target.id}`;
+      for (const args of [
+        { ...identifier, confirm: true },
+        { ...identifier, confirm: true, expectedSnapshot: '' },
+        { ...identifier, confirm: true, expectedSnapshot: ' ' },
+        { ...identifier, expectedSnapshot: fresh },
+      ]) {
+        const before = requests.length;
+        const rejected = await session.client.callTool({ name, arguments: args });
+        assert.equal(rejected.isError, true, name);
+        assert.equal(requests.length, before, `${name} must not dispatch invalid input`);
+      }
+
+      const before = requests.length;
+      const conflict = await session.client.callTool({
+        name, arguments: { ...identifier, confirm: true, expectedSnapshot: stale },
+      });
+      assert.equal(conflict.isError, true);
+      assert.equal(JSON.parse(textContent(conflict)).error.code, target.conflict);
+      assert.equal(requests.length, before + 1, 'The stale deletion must not be retried.');
+
+      const read = await session.client.callTool({ name: `get_${target.kind}`, arguments: identifier });
+      const view = JSON.parse(textContent(read));
+      const expectedSnapshot = target.kind === 'deck' ? view.data.snapshot : view.meta.snapshot;
+      assert.equal(expectedSnapshot, fresh);
+      const success = await session.client.callTool({ name, arguments: { ...identifier, confirm: true, expectedSnapshot } });
+      assert.equal(success.isError ?? false, false);
+      assert.deepEqual(requests.slice(-2), [
+        { method: 'GET', path, body: undefined },
+        { method: 'DELETE', path, body: { confirm: true, expectedSnapshot: fresh } },
+      ]);
+    }
+  } finally {
+    await session.close();
+  }
+});
